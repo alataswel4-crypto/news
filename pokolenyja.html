@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Названия поколений — мобильная версия</title>
+<style>
+    :root {
+        --red: #ef4444;
+        --orange: #f97316;
+        --blue: #2563eb;
+        --green: #16a34a;
+        --text: #1e293b;
+        --card: #ffffff;
+        --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        margin: 0;
+        padding: 12px;
+        line-height: 1.5;
+        color: var(--text);
+        background: linear-gradient(180deg, #ef4444 0%, #f97316 30%, #fdba74 55%, #ffffff 100%);
+        min-height: 100vh;
+    }
+    .app {
+        max-width: 960px;
+        margin: 0 auto;
+        background: var(--card);
+        border-radius: 16px;
+        box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+        overflow: hidden;
+    }
+    header {
+        background: linear-gradient(120deg, var(--red), var(--orange));
+        color: #fff;
+        padding: 18px 16px;
+        text-align: center;
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 4px 0 0; opacity: 0.9; font-size: 12px; }
+    .short-answer {
+        margin: 14px;
+        background: linear-gradient(90deg, #fff7ed, #fffbeb);
+        border-left: 5px solid var(--orange);
+        padding: 12px 14px;
+        border-radius: 10px;
+        font-size: 14px;
+    }
+    .short-answer b { color: var(--red); }
+
+    /* ===== ГОРКА КНОПОК: на телефоне — сворачиваемый аккордеон, на компе — колонка ===== */
+    .menu-wrap { padding: 0 14px; }
+    .menu-toggle {
+        display: none;
+        width: 100%;
+        padding: 12px 14px;
+        border: none;
+        border-radius: 10px;
+        background: var(--blue);
+        color: #fff;
+        font-size: 15px;
+        font-weight: 700;
+        cursor: pointer;
+        text-align: left;
+    }
+    .menu-toggle span { float: right; transition: transform .25s; display: inline-block; }
+    .menu-toggle.open span { transform: rotate(180deg); }
+    .menu {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        overflow: hidden;
+        max-height: 2000px;
+        transition: max-height .35s ease;
+        margin: 10px 0;
+    }
+    .menu.collapsed { max-height: 0; margin: 0; }
+    .menu button {
+        padding: 11px 12px;
+        border: 2px solid transparent;
+        border-radius: 10px;
+        cursor: pointer;
+        font-size: 14px;
+        text-align: left;
+        background: #f1f5f9;
+        color: var(--text);
+        transition: all .2s;
+        font-weight: 600;
+    }
+    .menu button:nth-child(4n+1) { border-left: 5px solid var(--red); }
+    .menu button:nth-child(4n+2) { border-left: 5px solid var(--orange); }
+    .menu button:nth-child(4n+3) { border-left: 5px solid var(--blue); }
+    .menu button:nth-child(4n+4) { border-left: 5px solid var(--green); }
+    .menu button:hover { background: #e2e8f0; }
+    .menu button.active {
+        background: var(--blue);
+        color: #fff;
+        border-color: var(--blue);
+        border-left-color: var(--red);
+    }
+    .content { padding: 0 14px 18px; }
+    section { display: none; animation: fadeIn .35s ease; }
+    section.visible { display: block; }
+    @keyframes fadeIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+    h2 { color: var(--red); margin-top: 4px; font-size: 18px; }
+    h3 { color: var(--orange); font-size: 16px; }
+    p, li, td, th { font-size: 14px; }
+
+    /* Таблицы: на телефоне — горизонтальная прокрутка, чтобы влезали */
+    .table-scroll {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        margin: 12px 0;
+        border-radius: 10px;
+    }
+    table {
+        border-collapse: collapse;
+        font-size: 13px;
+        min-width: 520px; /* чтобы колонки не ломались */
+        width: 100%;
+    }
+    th, td { border: 1px solid var(--border); padding: 7px 9px; text-align: left; vertical-align: top; }
+    th { background: linear-gradient(90deg, var(--orange), #fdba74); color: #fff; position: sticky; top: 0; }
+    tr:nth-child(even) td { background: #fff7ed; }
+    .gen-tag { font-weight: 700; white-space: nowrap; }
+    .tag-red { color: var(--red); }
+    .tag-orange { color: var(--orange); }
+    .tag-blue { color: var(--blue); }
+    .tag-green { color: var(--green); }
+    .img-card {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        border-radius: 12px;
+        padding: 10px;
+        margin: 12px 0;
+        font-size: 13px;
+    }
+    .img-card .emoji {
+        font-size: 28px;
+        background: linear-gradient(135deg, var(--blue), #60a5fa);
+        border-radius: 10px;
+        width: 48px; height: 48px;
+        display: flex; align-items: center; justify-content: center;
+        flex-shrink: 0;
+    }
+    .timer {
+        background: linear-gradient(135deg, #ecfdf5, #d1fae5);
+        border: 2px dashed var(--green);
+        border-radius: 12px;
+        padding: 14px;
+        margin: 12px 0;
+        text-align: center;
+    }
+    .timer .clock {
+        font-size: 34px;
+        font-weight: 800;
+        color: var(--green);
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 2px;
+    }
+    .timer button {
+        margin-top: 8px;
+        padding: 8px 18px;
+        border: none;
+        border-radius: 8px;
+        background: var(--green);
+        color: #fff;
+        cursor: pointer;
+        font-weight: 700;
+    }
+    .steps { padding-left: 0; list-style: none; margin: 10px 0; }
+    .steps li {
+        padding: 9px 12px 9px 42px;
+        position: relative;
+        margin: 8px 0;
+        background: #fff7ed;
+        border-radius: 10px;
+        border: 1px solid #fed7aa;
+        font-size: 14px;
+    }
+    .steps li::before {
+        content: attr(data-n);
+        position: absolute;
+        left: 10px; top: 9px;
+        width: 22px; height: 22px;
+        border-radius: 50%;
+        background: var(--red);
+        color: #fff;
+        font-weight: 700;
+        font-size: 12px;
+        display: flex; align-items: center; justify-content: center;
+    }
+    .myth { background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 14px; }
+    .fact { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 14px; }
+    svg { max-width: 100%; height: auto; display: block; margin: 8px auto; }
+    .quiz label { display: block; margin: 8px 0; padding: 9px 12px; background: #f8fafc; border-radius: 10px; cursor: pointer; border: 1px solid var(--border); font-size: 14px; }
+    .quiz input { margin-right: 8px; }
+    .quiz-result { margin-top: 12px; font-weight: 700; color: var(--green); min-height: 24px; }
+    details { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: 9px 12px; margin: 8px 0; font-size: 14px; }
+    summary { cursor: pointer; font-weight: 700; color: var(--orange); }
+
+    /* ===== АДАПТИВ: на узких экранах ===== */
+    @media (max-width: 700px) {
+        body { padding: 8px; }
+        .app { border-radius: 12px; }
+        header { padding: 14px 12px; }
+        header h1 { font-size: 17px; }
+        .menu-toggle { display: block; }
+        .menu.collapsed { margin: 0; }
+        .short-answer { font-size: 13px; padding: 10px 12px; }
+        h2 { font-size: 16px; }
+    }
+</style>
+</head>
+<body>
+<div class="app">
+
+    <header>
+        <h1>📊 Названия поколений</h1>
+        <p>Справочник: таблицы, шкала, теория и тест</p>
+    </header>
+
+    <div class="short-answer">
+        <b>Кратко:</b> поколения — это группы людей, рождённых примерно в один период и выросших в одинаковых исторических условиях. Основная шкала: <b>Молчаливое</b> (1928–1945), <b>беби-бумеры</b> (1946–1964), <b>X</b> (1965–1980), <b>Y-миллениалы</b> (1981–1996), <b>Z-зумеры</b> (1997–2012), <b>Альфа</b> (2013–2025).
+    </div>
+
+    <div class="menu-wrap">
+        <!-- Кнопка раскрытия горки на телефоне -->
+        <button class="menu-toggle" id="menuToggle" onclick="toggleMenu()">
+            📂 Разделы <span id="menuArrow">▲</span>
+        </button>
+
+        <nav class="menu collapsed" id="menu">
+            <button onclick="show('table', this)">📋 Полная таблица поколений</button>
+            <button onclick="show('timeline', this)">🕒 Шкала времени (график)</button>
+            <button onclick="show('theory', this)">🔁 Теория Штрауса–Хау + таймер</button>
+            <button onclick="show('russia', this)">🇷🇺 Особенности России</button>
+            <button onclick="show('quiz', this)">🎯 Какое у вас поколение?</button>
+            <button onclick="show('myths', this)">🧐 Мифы и заблуждения</button>
+            <button onclick="show('use', this)">💼 Зачем это на практике</button>
+            <button onclick="show('faq', this)">❓ Частые вопросы</button>
+        </nav>
+    </div>
+
+    <div class="content" id="content">
+
+        <!-- 1. Полная таблица -->
+        <section id="table" class="visible">
+            <h2>Полная таблица поколений (по Pew Research)</h2>
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr><th>Поколение</th><th>Годы</th><th>Возраст в 2026</th><th>Ключевые черты</th><th>События детства</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td class="gen-tag tag-red">Потерянное</td><td>1883–1900</td><td>126–143</td><td>Разочарование в идеалах после войн</td><td>Первая мировая, революции</td></tr>
+                        <tr><td class="gen-tag tag-red">Величайшее</td><td>1901–1927</td><td>99–125</td><td>Долг, стойкость, коллективизм</td><td>Депрессия, Вторая мировая</td></tr>
+                        <tr><td class="gen-tag tag-orange">Молчаливое</td><td>1928–1945</td><td>81–98</td><td>Дисциплина, осторожность, иерархия</td><td>Послевоенное восстановление</td></tr>
+                        <tr><td class="gen-tag tag-orange">Бумеры</td><td>1946–1964</td><td>62–80</td><td>Оптимизм, лояльность работе, ТВ</td><td>Телевидение, космос, экономический бум</td></tr>
+                        <tr><td class="gen-tag tag-blue">X</td><td>1965–1980</td><td>46–61</td><td>Самостоятельность, скептицизм, «дети ключей»</td><td>Кассеты, первые ПК, перестройка</td></tr>
+                        <tr><td class="gen-tag tag-blue">Y (миллениалы)</td><td>1981–1996</td><td>30–45</td><td>Поиск смысла, гибкость, цифровой переход</td><td>Интернет, сотовые, 11 сентября</td></tr>
+                        <tr><td class="gen-tag tag-green">Z (зумеры)</td><td>1997–2012</td><td>14–29</td><td>Мультизадачность, клиповое мышление, приватность</td><td>Смартфоны, соцсети, пандемия</td></tr>
+                        <tr><td class="gen-tag tag-green">Альфа</td><td>2013–2025</td><td>1–13</td><td>«Цифровые с рождения», короткие форматы</td><td>ИИ, нейросети, VR</td></tr>
+                        <tr><td class="gen-tag tag-green">Бета</td><td>2025–2039</td><td>новорождённые</td><td>Растут «внутри ИИ»</td><td>Генеративный ИИ как норма</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="img-card">
+                <div class="emoji">👴</div>
+                <div><b>Потерянное и Величайшее</b> — поколения, сформированные войнами XX века. Термин «потерянное» ввела Гертруда Стайн, а «величайшее» — журналист Том Брокоу.</div>
+            </div>
+            <div class="img-card">
+                <div class="emoji">📱</div>
+                <div><b>Зумеры</b> — первое поколение, не заставшее мир без интернета. Отсюда термин «цифровые аборигены»: сеть для них родная среда, а не новинка.</div>
+            </div>
+        </section>
+
+        <!-- 2. Шкала времени -->
+        <section id="timeline">
+            <h2>Шкала времени поколений</h2>
+            <div style="overflow-x:auto;">
+                <svg viewBox="0 0 800 220" xmlns="http://www.w3.org/2000/svg" style="min-width:600px;">
+                    <defs>
+                        <linearGradient id="grad" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0%" stop-color="#ef4444"/>
+                            <stop offset="50%" stop-color="#f97316"/>
+                            <stop offset="100%" stop-color="#2563eb"/>
+                        </linearGradient>
+                    </defs>
+                    <rect x="20" y="100" width="760" height="6" rx="3" fill="url(#grad)"/>
+                    <g font-size="11" font-weight="bold" text-anchor="middle">
+                        <rect x="30"  y="90" width="95"  height="26" rx="6" fill="#ef4444"/>
+                        <text x="77"  y="107" fill="#fff">1883–1900</text>
+                        <rect x="130" y="90" width="115" height="26" rx="6" fill="#ef4444"/>
+                        <text x="187" y="107" fill="#fff">1901–1927</text>
+                        <rect x="250" y="90" width="95"  height="26" rx="6" fill="#f97316"/>
+                        <text x="297" y="107" fill="#fff">1928–1945</text>
+                        <rect x="350" y="90" width="100" height="26" rx="6" fill="#f97316"/>
+                        <text x="400" y="107" fill="#fff">1946–1964</text>
+                        <rect x="455" y="90" width="85"  height="26" rx="6" fill="#2563eb"/>
+                        <text x="497" y="107" fill="#fff">1965–1980</text>
+                        <rect x="545" y="90" width="80"  height="26" rx="6" fill="#2563eb"/>
+                        <text x="585" y="107" fill="#fff">1981–1996</text>
+                        <rect x="630" y="90" width="75"  height="26" rx="6" fill="#16a34a"/>
+                        <text x="667" y="107" fill="#fff">1997–2012</text>
+                        <rect x="710" y="90" width="70"  height="26" rx="6" fill="#16a34a"/>
+                        <text x="745" y="107" fill="#fff">2013–2025</text>
+                    </g>
+                    <g font-size="12" font-weight="bold">
+                        <text x="77"  y="70" text-anchor="middle" fill="#ef4444">Потерянное</text>
+                        <text x="187" y="70" text-anchor="middle" fill="#ef4444">Величайшее</text>
+                        <text x="297" y="70" text-anchor="middle" fill="#f97316">Молчаливое</text>
+                        <text x="400" y="70" text-anchor="middle" fill="#f97316">Бумеры</text>
+                        <text x="497" y="70" text-anchor="middle" fill="#2563eb">X</text>
+                        <text x="585" y="70" text-anchor="middle" fill="#2563eb">Y (миллениалы)</text>
+                        <text x="667" y="70" text-anchor="middle" fill="#16a34a">Z</text>
+                        <text x="745" y="70" text-anchor="middle" fill="#16a34a">Альфа</text>
+                    </g>
+                    <g font-size="10" fill="#64748b">
+                        <text x="30" y="150">ПМВ</text>
+                        <text x="160" y="150">Депрессия, ВМВ</text>
+                        <text x="280" y="150">Радио, ТВ</text>
+                        <text x="375" y="150">Космос</text>
+                        <text x="455" y="150">Первые ПК</text>
+                        <text x="540" y="150">Интернет</text>
+                        <text x="625" y="150">Смартфоны</text>
+                        <text x="700" y="150">ИИ</text>
+                    </g>
+                    <text x="400" y="200" text-anchor="middle" font-size="13" fill="#475569">Границы поколений условны и различаются у разных исследователей</text>
+                </svg>
+            </div>
+            <p>Человек, рождённый на стыке (например, 1996–1998), называется «каспером» (cusp): он сочетает черты двух поколений.</p>
+        </section>
+
+        <!-- 3. Теория + таймер -->
+        <section id="theory">
+            <h2>Теория Штрауса–Хау: 4 архетипа</h2>
+            <p>Авторы — Нил Хау и Уильям Штраус (книга «Generations», 1991). Суть: история движется циклами ~80–90 лет, и поколения повторяют четыре «архетипа» в одной и той же последовательности.</p>
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>Архетип</th><th>Кем вырастает</th><th>Пример</th><th>Роль в истории</th></tr></thead>
+                    <tbody>
+                        <tr><td class="tag-red"><b>Пророк</b></td><td>В «идеалистическое» время — ценности важнее правил</td><td>Бумеры</td><td>Задают ценности, революционеры идей</td></tr>
+                        <tr><td class="tag-orange"><b>Странник</b></td><td>В «разворот» — недоверие, прагматизм</td><td>Поколение X</td><td>Реалисты, предприниматели</td></tr>
+                        <tr><td class="tag-blue"><b>Герой</b></td><td>В «кризис» — командные игроки, дисциплина</td><td>Миллениалы</td><td>Строители новых институтов</td></tr>
+                        <tr><td class="tag-green"><b>Художник</b></td><td>После кризиса — адаптивность, эстетика</td><td>Зумеры</td><td>Сглаживают, оформляют новую эпоху</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="timer">
+                <div><b>⏱ Таймер для разбора теории</b><br><small>8 минут — по 2 на блок:</small></div>
+                <div class="clock" id="clock">08:00</div>
+                <button onclick="startTimer()">Старт / Стоп</button>
+                <div style="margin-top:10px; font-size:13px;">
+                    0–2 мин: цикл · 2–4 мин: архетипы · 4–6 мин: события и ценности · 6–8 мин: критика
+                </div>
+            </div>
+
+            <div class="fact"><b>Критика:</b> теорию упрекают за обобщения — она не учитывает страны и социальные слои. Но как рабочий инструмент в маркетинге и HR живёт до сих пор.</div>
+        </section>
+
+        <!-- 4. Россия -->
+        <section id="russia">
+            <h2>Поколения в России</h2>
+            <p>В России границы сдвигаются из-за уникальных событий: революция, войны, распад СССР, 90-е, цифровизация 2000-х.</p>
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>Российская метка</th><th>Кто это</th><th>Формирующее событие</th></tr></thead>
+                    <tbody>
+                        <tr><td>«Поколение застоя»</td><td>1950–70-е</td><td>Стабильность СССР, дефицит</td></tr>
+                        <tr><td>«Дети перестройки»</td><td>конец 70-х — 80-е</td><td>Гласность, распад СССР</td></tr>
+                        <tr><td>«Дети 90-х»</td><td>1985–1998</td><td>Рынок, приватизация, «лихие» годы</td></tr>
+                        <tr><td>«Поколение ЕГЭ»</td><td>~1989–2005</td><td>Реформы образования, смартфоны</td></tr>
+                        <tr><td>«Смартофоны»</td><td>2000-е+</td><td>Смартфон как первая «умная» вещь</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="img-card">
+                <div class="emoji">🇷🇺</div>
+                <div>Ключевое отличие: в России резче разрыв между поколениями — родившиеся в 1985-м и 1995-м росли в буквально разных странах.</div>
+            </div>
+        </section>
+
+        <!-- 5. Тест -->
+        <section id="quiz">
+            <h2>Какое у вас поколение? Экспресс-тест</h2>
+            <div class="quiz">
+                <p><b>1. В каком году вы родились?</b></p>
+                <label><input type="radio" name="q1" value="1"> До 1946</label>
+                <label><input type="radio" name="q1" value="2"> 1946–1980</label>
+                <label><input type="radio" name="q1" value="3"> 1981–1996</label>
+                <label><input type="radio" name="q1" value="4"> 1997–2012</label>
+                <label><input type="radio" name="q1" value="5"> После 2012</label>
+
+                <p><b>2. Что вам привычнее для связи?</b></p>
+                <label><input type="radio" name="q2" value="1"> Письмо или стационарный телефон</label>
+                <label><input type="radio" name="q2" value="2"> Звонок, СМС</label>
+                <label><input type="radio" name="q2" value="3"> Мессенджер</label>
+                <label><input type="radio" name="q2" value="4"> Короткое видео или мем</label>
+
+                <button onclick="quizResult()" style="margin-top:12px; padding:10px 22px; border:none; border-radius:8px; background:var(--blue); color:#fff; font-weight:700; cursor:pointer;">Узнать результат</button>
+                <div class="quiz-result" id="quiz-result"></div>
+            </div>
+        </section>
+
+        <!-- 6. Мифы -->
+        <section id="myths">
+            <h2>Мифы и заблуждения</h2>
+            <div class="myth"><b>Миф:</b> «Все миллениалы ленивы, а все зумеры — зависимые от телефонов».</div>
+            <div class="fact"><b>Факт:</b> черты поколений — усреднённая статистика, а не приговор каждому. Внутри любого поколения огромный разброс.</div>
+            <div class="myth"><b>Миф:</b> границы поколений научно точны, как даты рождения планет.</div>
+            <div class="fact"><b>Факт:</b> границы — договорённость исследователей. Даты Pew Research Center популярнее всего, но в разных источниках отличаются на 1–3 года.</div>
+            <div class="myth"><b>Миф:</b> «Альфа — последнее поколение».</div>
+            <div class="fact"><b>Факт:</b> с 2025 года идёт условное «поколение Бета» — просто следующая ступень.</div>
+        </section>
+
+        <!-- 7. Практика -->
+        <section id="use">
+            <h2>Зачем это знать на практике</h2>
+            <ol class="steps">
+                <li data-n="1"><b>Маркетинг.</b> Реклама, которая «стреляла» для бумеров, у зумеров выглядит устаревшей. Каналы тоже разные: у бумеров — ТВ и email, у зумеров — короткие видео.</li>
+                <li data-n="2"><b>HR и управление.</b> Бумерам важна стабильность, миллениалам — смысл работы, зумерам — гибкость и быстрая обратная связь.</li>
+                <li data-n="3"><b>Продукты и интерфейсы.</b> Для Альфы интерфейс должен быть понятным «без инструкции» — дети растут с тач-экранами и голосовыми помощниками.</li>
+                <li data-n="4"><b>Образование.</b> Учитывая клиповое мышление зумеров, материал дробят на короткие модули — иначе теряется внимание.</li>
+            </ol>
+            <div class="img-card">
+                <div class="emoji">🧭</div>
+                <div>Правило: поколения — это <b>стартовая гипотеза</b>, а не ярлык. Сначала смотрите на реальные привычки конкретной аудитории.</div>
+            </div>
+        </section>
+
+        <!-- 8. FAQ -->
+        <section id="faq">
+            <h2>Частые вопросы</h2>
+            <details><summary>Почему X, Y, Z — «буковки»?</summary><p>Так назвали «неизвестное» поколение после бумеров — X. Затем продолжили алфавитом: Y, Z. Миллениалы (Y) получили второе имя из-за взрослости на рубеже тысячелетий.</p></details>
+            <details><summary>Кто такие «касперы»?</summary><p>Люди на границе двух поколений (например, 1996–1998). Сочетают черты соседних групп и часто лучше «переводят» между ними.</p></details>
+            <details><summary>Что такое «поколение Бета»?</summary><p>Условное название детей, рождённых с 2025 года. Границы уточняются по мере взросления.</p></details>
+            <details><summary>Все ли страны используют одну шкалу?</summary><p>Нет. В Китае, например, «пост-80-е» и «пост-90-е» — по десятилетию рождения. События страны формируют ценности сильнее всего.</p></details>
+        </section>
+
+    </div>
+</div>
+
+<script>
+    // Открыть/свернуть горку кнопок
+    function toggleMenu() {
+        const menu = document.getElementById('menu');
+        const btn = document.getElementById('menuToggle');
+        const arrow = document.getElementById('menuArrow');
+        menu.classList.toggle('collapsed');
+        btn.classList.toggle('open');
+        arrow.textContent = menu.classList.contains('collapsed') ? '▲' : '▼';
+    }
+
+    // Показ секции + прокрутка к контенту
+    function show(id, btn) {
+        document.querySelectorAll('section').forEach(s => s.classList.remove('visible'));
+        document.querySelectorAll('.menu button').forEach(b => b.classList.remove('active'));
+        document.getElementById(id).classList.add('visible');
+        btn.classList.add('active');
+
+        // Сворачиваем меню на телефоне, чтобы контент был виден
+        if (window.innerWidth <= 700) {
+            document.getElementById('menu').classList.add('collapsed');
+            document.getElementById('menuToggle').classList.remove('open');
+            document.getElementById('menuArrow').textContent = '▲';
+        }
+
+        // Прокрутка: вниз к началу контента
+        setTimeout(() => {
+            document.getElementById('content').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+    }
+
+    // Таймер
+    let timerId = null, seconds = 480;
+    function startTimer() {
+        if (timerId) { clearInterval(timerId); timerId = null; return; }
+        timerId = setInterval(() => {
+            seconds--;
+            if (seconds < 0) { seconds = 0; clearInterval(timerId); timerId = null; }
+            const m = String(Math.floor(seconds/60)).padStart(2,'0');
+            const s = String(seconds%60).padStart(2,'0');
+            document.getElementById('clock').textContent = m + ':' + s;
+        }, 1000);
+    }
+
+    // Тест
+    function quizResult() {
+        const q1 = document.querySelector('input[name="q1"]:checked');
+        const q2 = document.querySelector('input[name="q2"]:checked');
+        const out = document.getElementById('quiz-result');
+        if (!q1) { out.textContent = 'Выберите хотя бы год рождения 🙂'; return; }
+        const names = {'1':'Молчаливое / Величайшее', '2':'Беби-бумеры или X', '3':'Y — миллениалы', '4':'Z — зумеры', '5':'Альфа'};
+        out.textContent = 'Ваше поколение: ' + names[q1.value] + (q2 ? ' (стиль общения это подтверждает!)' : '');
+    }
+</script>
+</body>
+</html>
