@@ -1,155 +1,154 @@
-<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Оболочка</title>
-</head>
-<body>
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
-// ===== Экспорт =====
-window.Game = {};
+(function() {
+  const Game = window.Game;
+  if (!Game) { console.warn('otisovka: Game not ready'); return; }
+  const scene = Game.scene;
 
-// ===== Сцена =====
-const scene = new THREE.Scene();
+  const SKY_COLOR = 0x87CEEB;
+  scene.background = new THREE.Color(SKY_COLOR);
+  scene.fog = new THREE.Fog(SKY_COLOR, 70, 135);
 
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 5000);
-camera.position.set(0, 500, 0);
+  scene.add(new THREE.HemisphereLight(0xddeeff, 0x5c3a21, 0.75));
+  const sun = new THREE.DirectionalLight(0xfff5e4, 0.9);
+  sun.position.set(1, 2.2, 1.3);
+  scene.add(sun);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-document.body.appendChild(renderer.domElement);
+  const playerMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.6, 1.8, 0.6),
+    new THREE.MeshLambertMaterial({ color: 0x4488ff })
+  );
+  playerMesh.visible = false;
+  scene.add(playerMesh);
 
-// ===== Константы =====
-const G = 9.80665;
-const CHUNK_SIZE = 100;
+  // Мелкая зернистая текстура почвы
+  const TEX_SIZE = 256;
+  const texCanvas = document.createElement('canvas');
+  texCanvas.width = TEX_SIZE;
+  texCanvas.height = TEX_SIZE;
+  const ctx = texCanvas.getContext('2d');
 
-// ===== Чанки =====
-const chunks = new Map();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
-function worldToChunk(pos) {
-  return {
-    cx: Math.floor(pos.x / CHUNK_SIZE),
-    cy: Math.floor(pos.y / CHUNK_SIZE),
-    cz: Math.floor(pos.z / CHUNK_SIZE)
+  function hash(n) {
+    let s = (n * 73856093) >>> 0;
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  }
+
+  for (let y = 0; y < TEX_SIZE; y += 2) {
+    for (let x = 0; x < TEX_SIZE; x += 2) {
+      const r = hash(x * 131 + y * 977);
+      if (r < 0.35) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+        ctx.fillRect(x, y, 2, 2);
+      } else if (r > 0.72) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+  }
+
+  const grainTex = new THREE.CanvasTexture(texCanvas);
+  grainTex.wrapS = THREE.RepeatWrapping;
+  grainTex.wrapT = THREE.RepeatWrapping;
+
+  // Единая сетка с шагом 0.5 м.е.
+  const STEP = 0.5;
+  const SEGMENTS = 480;
+  const HALF_SEG = SEGMENTS / 2;
+  const SIZE = SEGMENTS * STEP;
+
+  const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEGMENTS, SEGMENTS);
+  geo.rotateX(-Math.PI / 2);
+
+  const posAttr = geo.attributes.position;
+  const uvAttr = geo.attributes.uv;
+  const colors = new Float32Array(posAttr.count * 3);
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshLambertMaterial({
+      map: grainTex,
+      vertexColors: true
+    })
+  );
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+
+  // Цвета: коричневая земля и белая соль
+  const EARTH_R = 0.46, EARTH_G = 0.25, EARTH_B = 0.11;
+  const SALT_R  = 0.96, SALT_G  = 0.97, SALT_B  = 0.99;
+
+  let currentSnapX = 500;
+  let currentSnapZ = 500;
+
+  function updateTerrain(snapX, snapZ) {
+    currentSnapX = snapX;
+    currentSnapZ = snapZ;
+    let vIdx = 0;
+
+    for (let iz = 0; iz <= SEGMENTS; iz++) {
+      const wz = snapZ + (iz - HALF_SEG) * STEP;
+      for (let ix = 0; ix <= SEGMENTS; ix++) {
+        const wx = snapX + (ix - HALF_SEG) * STEP;
+
+        // Высота холмов минус глубина выкопанных ямок
+        const digDepth = typeof Game.getDigDepthAt === 'function' ? Game.getDigDepthAt(wx, wz) : 0;
+        const wy = Game.getSmoothHeightAt(wx, wz) - digDepth;
+
+        posAttr.setXYZ(vIdx, wx, wy, wz);
+        uvAttr.setXY(vIdx, wx / 8, wz / 8);
+
+        const isSalt = Game.isSaltAt(wx, wz);
+        const cOff = vIdx * 3;
+        if (isSalt) {
+          colors[cOff]     = SALT_R;
+          colors[cOff + 1] = SALT_G;
+          colors[cOff + 2] = SALT_B;
+        } else {
+          colors[cOff]     = EARTH_R;
+          colors[cOff + 1] = EARTH_G;
+          colors[cOff + 2] = EARTH_B;
+        }
+
+        vIdx++;
+      }
+    }
+
+    posAttr.needsUpdate = true;
+    uvAttr.needsUpdate = true;
+    geo.attributes.color.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+
+  // Перерисовываем рельеф сразу при выкапывании ямки
+  if (typeof Game.onDigChange === 'function') {
+    Game.onDigChange(function() {
+      updateTerrain(currentSnapX, currentSnapZ);
+    });
+  }
+
+  const origFrame = window.onGameFrame;
+  let lastGridX = null, lastGridZ = null;
+  const RECENTER_STEP = 32 * STEP;
+
+  window.onGameFrame = function(dt) {
+    if (origFrame) origFrame(dt);
+    if (Game.bodies.length === 0) return;
+
+    const p = Game.bodies[0].position;
+    playerMesh.position.set(p.x, p.y + 0.9, p.z);
+
+    const gx = Math.round(p.x / RECENTER_STEP) * RECENTER_STEP;
+    const gz = Math.round(p.z / RECENTER_STEP) * RECENTER_STEP;
+
+    if (gx !== lastGridX || gz !== lastGridZ) {
+      lastGridX = gx;
+      lastGridZ = gz;
+      updateTerrain(gx, gz);
+    }
   };
-}
-
-function getOrCreateChunk(cx, cy, cz) {
-  const key = cx + "," + cy + "," + cz;
-  let chunk = chunks.get(key);
-  if (!chunk) {
-    chunk = { cx, cy, cz, objects: [] };
-    chunks.set(key, chunk);
-  }
-  return chunk;
-}
-
-// ===== Тела =====
-const bodies = [];
-
-// ===== Рельеф =====
-let rawTerrainTopAt = function(x, z) { return 0; };
-
-// ===== Тип поверхности (по умолчанию — земля) =====
-let groundTypeAt = function(x, z) { return 'earth'; };
-
-// ===== Копание =====
-const DIG_CELL = 1;
-const MAX_DIG = 20;
-const digMap = new Map();
-const digListeners = new Set();
-
-function getDigDepthAt(x, z) {
-  return digMap.get(Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL)) || 0;
-}
-
-function terrainTopAt(x, z) {
-  return rawTerrainTopAt(x, z) - getDigDepthAt(x, z);
-}
-
-function digAt(x, z, radius, depth) {
-  const cells = [];
-  for (let cx = Math.floor((x - radius) / DIG_CELL); cx <= Math.floor((x + radius) / DIG_CELL); cx++) {
-    for (let cz = Math.floor((z - radius) / DIG_CELL); cz <= Math.floor((z + radius) / DIG_CELL); cz++) {
-      const wx = (cx + 0.5) * DIG_CELL;
-      const wz = (cz + 0.5) * DIG_CELL;
-      const dx = wx - x, dz = wz - z;
-      if (dx * dx + dz * dz > radius * radius) continue;
-      const key = cx + "," + cz;
-      const cur = digMap.get(key) || 0;
-      const next = Math.min(cur + depth, MAX_DIG);
-      if (next !== cur) {
-        digMap.set(key, next);
-        cells.push(cx, cz);
-      }
-    }
-  }
-  if (cells.length) {
-    for (const fn of digListeners) fn(cells);
-  }
-}
-
-function addBody(body) {
-  bodies.push(body);
-  const { cx, cy, cz } = worldToChunk(body.position);
-  getOrCreateChunk(cx, cy, cz).objects.push(body);
-  return body;
-}
-
-// ===== Экспорт =====
-Object.assign(window.Game, {
-  scene, camera, renderer,
-  G, CHUNK_SIZE,
-  chunks, bodies, addBody,
-  worldToChunk, getOrCreateChunk,
-  DIG_CELL,
-  digAt, getDigDepthAt,
-  setTerrainTopAt: function(fn) { rawTerrainTopAt = fn; },
-  getTerrainTopAt: function(x, z) { return terrainTopAt(x, z); },
-  setGroundTypeAt: function(fn) { groundTypeAt = fn; },
-  getGroundTypeAt: function(x, z) { return groundTypeAt(x, z); },
-  onDigChange: function(fn) { digListeners.add(fn); }
-});
-
-// ===== Цикл =====
-let last = performance.now();
-
-function animate(now) {
-  requestAnimationFrame(animate);
-
-  const dt = Math.min((now - last) / 1000, 0.05);
-  last = now;
-
-  for (const b of bodies) {
-    if (b.isStatic) continue;
-
-    b.velocity += G * dt;
-    b.position.y -= b.velocity * dt;
-
-    if (b.collidesWithTerrain !== false) {
-      const top = terrainTopAt(b.position.x, b.position.z);
-      if (b.position.y <= top) {
-        b.position.y = top;
-        b.velocity = 0;
-      }
-    }
-  }
-
-  if (typeof window.onGameFrame === 'function') {
-    window.onGameFrame(dt);
-  }
-
-  renderer.render(scene, camera);
-}
-requestAnimationFrame(animate);
-
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-});
+})();
 </script>
-</body>
-</html>
