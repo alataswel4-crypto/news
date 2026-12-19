@@ -40,5 +40,12 @@
   Game.setTerrainTopAt(function(x, z) {
     return getCubeTopAt(x, z);
   });
+
+  // Сообщаем системе добычи, где находится соль, а где земля
+  if (typeof Game.setGroundTypeAt === 'function') {
+    Game.setGroundTypeAt(function(x, z) {
+      return isSaltAt(x, z) ? 'salt' : 'earth';
+    });
+  }
 })();
 </script>
