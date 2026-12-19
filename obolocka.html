@@ -11,6 +11,7 @@
 <body>
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
+// ===== Сцена =====
 const scene = new THREE.Scene();
 
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 1000);
@@ -21,7 +22,43 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
-const G = 9.80665; // м/с²
+// ===== Константы =====
+const G = 9.80665;        // м/с²
+const CHUNK_SIZE = 100;   // 1 чанк = 100 м.е.³
+
+// ===== Чанкование =====
+// Чанк — пустая единица пространства 100×100×100.
+// Объектов в этом файле чанк не содержит; только инфраструктура.
+const chunks = new Map(); // ключ "cx,cy,cz" → { cx, cy, cz, objects: [] }
+
+function chunkKey(cx, cy, cz) {
+  return cx + ',' + cy + ',' + cz;
+}
+
+function worldToChunk(pos) {
+  return {
+    cx: Math.floor(pos.x / CHUNK_SIZE),
+    cy: Math.floor(pos.y / CHUNK_SIZE),
+    cz: Math.floor(pos.z / CHUNK_SIZE)
+  };
+}
+
+function getOrCreateChunk(cx, cy, cz) {
+  const key = chunkKey(cx, cy, cz);
+  let chunk = chunks.get(key);
+  if (!chunk) {
+    chunk = { cx, cy, cz, objects: [] };
+    chunks.set(key, chunk);
+  }
+  return chunk;
+}
+
+function getChunkAt(pos) {
+  const { cx, cy, cz } = worldToChunk(pos);
+  return getOrCreateChunk(cx, cy, cz);
+}
+
+// ===== Физика =====
 const bodies = [];
 
 // Физическое тело без меша
@@ -31,6 +68,10 @@ const body = {
 };
 bodies.push(body);
 
+// Регистрируем тело в его чанке
+getChunkAt(body.position).objects.push(body);
+
+// ===== Главный цикл =====
 let last = performance.now();
 
 function animate(now) {
