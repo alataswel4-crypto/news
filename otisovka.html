@@ -53,7 +53,7 @@
   grainTex.wrapS = THREE.RepeatWrapping;
   grainTex.wrapT = THREE.RepeatWrapping;
 
-  // Единая сетка с шагом 0.5 м.е. (убирает круглые конусы на стыках соли)
+  // Единая сетка с шагом 0.5 м.е.
   const STEP = 0.5;
   const SEGMENTS = 480;
   const HALF_SEG = SEGMENTS / 2;
@@ -81,7 +81,12 @@
   const EARTH_R = 0.46, EARTH_G = 0.25, EARTH_B = 0.11;
   const SALT_R  = 0.96, SALT_G  = 0.97, SALT_B  = 0.99;
 
+  let currentSnapX = 500;
+  let currentSnapZ = 500;
+
   function updateTerrain(snapX, snapZ) {
+    currentSnapX = snapX;
+    currentSnapZ = snapZ;
     let vIdx = 0;
 
     for (let iz = 0; iz <= SEGMENTS; iz++) {
@@ -89,7 +94,10 @@
       for (let ix = 0; ix <= SEGMENTS; ix++) {
         const wx = snapX + (ix - HALF_SEG) * STEP;
 
-        const wy = Game.getSmoothHeightAt(wx, wz);
+        // Высота холмов минус глубина выкопанных ямок
+        const digDepth = typeof Game.getDigDepthAt === 'function' ? Game.getDigDepthAt(wx, wz) : 0;
+        const wy = Game.getSmoothHeightAt(wx, wz) - digDepth;
+
         posAttr.setXYZ(vIdx, wx, wy, wz);
         uvAttr.setXY(vIdx, wx / 8, wz / 8);
 
@@ -113,6 +121,13 @@
     uvAttr.needsUpdate = true;
     geo.attributes.color.needsUpdate = true;
     geo.computeVertexNormals();
+  }
+
+  // Перерисовываем рельеф сразу при выкапывании ямки
+  if (typeof Game.onDigChange === 'function') {
+    Game.onDigChange(function() {
+      updateTerrain(currentSnapX, currentSnapZ);
+    });
   }
 
   const origFrame = window.onGameFrame;
