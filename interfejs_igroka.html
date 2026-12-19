@@ -54,27 +54,29 @@
 </div>
 
 <script>
-// ===== Ожидание оболочки =====
 if (!window.Game) {
-  console.warn('Game not ready');
+  console.warn('interfejs: Game not ready');
 } else {
   initInterface();
 }
 
 function initInterface() {
-  const G = window.Game;
-  const { camera, renderer, addBody } = G;
+  const Game = window.Game;
+  const { camera, renderer, addBody } = Game;
 
-  // ===== Тело игрока (создаёт интерфейс) =====
+  // ===== Тело игрока: спавн на (500, 500, 500) =====
   const body = {
-    position: { x: 0, y: 10, z: 0 },
+    position: { x: 500, y: 500, z: 500 },
     velocity: 0
   };
   addBody(body);
 
+  const EYE_HEIGHT = 1.6;
+
   // ===== Прыжок =====
   function doJump() {
-    if (body.position.y <= 0.001) {
+    const top = Game.getTerrainTopAt(body.position.x, body.position.z);
+    if (body.position.y <= top + 0.1) {
       body.velocity = -6;
     }
   }
@@ -181,7 +183,7 @@ function initInterface() {
 
   const RUN_SPEED = 6;
 
-  // ===== Хук, вызываемый оболочкой каждый кадр =====
+  // ===== Хук оболочки =====
   window.onGameFrame = function (dt) {
     // Джойстик
     knobPos.x += (joyTarget.x - knobPos.x) * Math.min(1, dt * 12);
@@ -214,13 +216,21 @@ function initInterface() {
     body.position.x += (forwardX * -inZ + rightX * inX) * RUN_SPEED * inLen * dt;
     body.position.z += (forwardZ * -inZ + rightZ * inX) * RUN_SPEED * inLen * dt;
 
-    // Камера от третьего лица
-    const dist = 10;
-    const camX = body.position.x - Math.sin(yaw) * Math.cos(pitch) * dist;
-    const camY = body.position.y + 2 + Math.sin(pitch) * dist;
-    const camZ = body.position.z + Math.cos(yaw) * Math.cos(pitch) * dist;
-    camera.position.set(camX, camY, camZ);
-    camera.lookAt(body.position.x, body.position.y + 1.5, body.position.z);
+    // Камера от первого лица
+    camera.position.set(
+      body.position.x,
+      body.position.y + EYE_HEIGHT,
+      body.position.z
+    );
+
+    const dirX = Math.sin(yaw) * Math.cos(pitch);
+    const dirY = Math.sin(pitch);
+    const dirZ = -Math.cos(yaw) * Math.cos(pitch);
+    camera.lookAt(
+      camera.position.x + dirX,
+      camera.position.y + dirY,
+      camera.position.z + dirZ
+    );
   };
 }
 </script>
