@@ -3,128 +3,116 @@
   const Game = window.Game;
   if (!Game) { console.warn('zemlasol: Game not ready'); return; }
 
-  const CHUNK_SIZE = 100;
-  const VIEW_RADIUS = 3;              // 1 п.з. = 3 чанка
-  const CELLS_PER_CHUNK = 3000;       // клеток на чанк (из 100×100)
+  const CUBE = 1 / 80;              // Размер 1 кубика = 0.0125 м.е.
+  const CHUNK_SIZE = 100;           // 100 м.е.
+  const AREA_RADIUS = 1.5;          // Радиус генерации вокруг игрока в м.е. (1.5 м.е. = 120 кубиков в каждую сторону)
+  const STEP = CUBE;
 
-  const CELLS = new Map();            // "cx,cz" → [{x, z, topY, isSalt}, ...]
-  const heightmap = new Map();        // "x,z" → topY (для коллизии)
+  const CELLS = new Map();
+  const heightmap = new Map();
   let version = 0;
 
-  // ===== Детерминированный RNG по координатам чанка =====
-  function makeRng(seed) {
-    let s = seed >>> 0;
-    return function() {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 4294967296;
-    };
+  function snap(v) {
+    return Math.round(v / CUBE) * CUBE;
   }
 
-  // ===== Генерация чанка =====
-  function generateChunk(cx, cz) {
-    const rng = makeRng((cx * 73856093) ^ (cz * 19349663));
-    const cells = [];
-    for (let i = 0; i < CELLS_PER_CHUNK; i++) {
-      const lx = Math.floor(rng() * CHUNK_SIZE);
-      const lz = Math.floor(rng() * CHUNK_SIZE);
-      const wx = cx * CHUNK_SIZE + lx;
-      const wz = cz * CHUNK_SIZE + lz;
-      const r = rng();
-      let topY, isSalt;
-      if (r < 0.08) {
-        topY = 0; isSalt = false;              // 8% — пустота
-      } else {
-        topY = 400 + rng() * 3;                // 400…403
-        isSalt = rng() < 0.02;                 // 2% — соль
-      }
-      cells.push({ x: wx, z: wz, topY, isSalt });
-      heightmap.set(wx + "," + wz, topY);
-    }
-    CELLS.set(cx + "," + cz, cells);
-    version++;
+  function keyOf(gx, gz) {
+    return gx + "," + gz;
   }
 
-  // ===== Удаление чанка =====
-  function removeChunk(cx, cz) {
-    const key = cx + "," + cz;
-    const cells = CELLS.get(key);
-    if (!cells) return;
-    for (const c of cells) heightmap.delete(c.x + "," + c.z);
-    CELLS.delete(key);
-    version++;
+  function makeRng(gx, gz) {
+    let s = ((gx * 73856093) ^ (gz * 19349663)) >>> 0;
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
   }
 
-  // ===== Синхронизация чанков с полем зрения =====
-  function update(playerPos, viewDir) {
-    const cx0 = Math.floor(playerPos.x / CHUNK_SIZE);
-    const cz0 = Math.floor(playerPos.z / CHUNK_SIZE);
+  function update(playerPos) {
+    const pGx = Math.round(playerPos.x / CUBE);
+    const pGz = Math.round(playerPos.z / CUBE);
+    const radCubes = Math.round(AREA_RADIUS / CUBE);
+
+    let changed = false;
     const needed = new Set();
 
-    // горизонтальная проекция взгляда
-    const vx = viewDir.x, vz = viewDir.z;
-    const vlen = Math.hypot(vx, vz);
-    const hasHoriz = vlen > 0.01;
-    const nvx = hasHoriz ? vx / vlen : 0;
-    const nvz = hasHoriz ? vz / vlen : 0;
+    for (let dx = -radCubes; dx <= radCubes; dx++) {
+      for (let dz = -radCubes; dz <= radCubes; dz++) {
+        const gx = pGx + dx;
+        const gz = pGz + dz;
+        const k = keyOf(gx, gz);
+        needed.add(k);
 
-    for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
-      for (let dz = -VIEW_RADIUS; dz <= VIEW_RADIUS; dz++) {
-        const cx = cx0 + dx;
-        const cz = cz0 + dz;
-        const key = cx + "," + cz;
+        if (!CELLS.has(k)) {
+          const r = makeRng(gx, gz);
+          let topY, isSalt;
 
-        // отсечение по взгляду (горизонтально): чанк сзади — пропускаем
-        if (hasHoriz) {
-          const centerX = (cx + 0.5) * CHUNK_SIZE;
-          const centerZ = (cz + 0.5) * CHUNK_SIZE;
-          const dot = (centerX - playerPos.x) * nvx + (centerZ - playerPos.z) * nvz;
-          if (dot < 0) continue;
+          if (r < 0.05) {
+            topY = 0; // 5% пустота
+            isSalt = false;
+          } else {
+            // Высота 400 м.е. + от 0 до 4 кубиков (шаг ровно 1/80 м.е.)
+            const extraCubes = Math.floor(((r * 100) % 1) * 5);
+            topY = 400 + extraCubes * CUBE;
+            isSalt = ((r * 1000) % 1) < 0.03; // 3% соль
+          }
+
+          CELLS.set(k, {
+            x: gx * CUBE,
+            z: gz * CUBE,
+            topY: topY,
+            isSalt: isSalt
+          });
+          heightmap.set(k, topY);
+          changed = true;
         }
-
-        needed.add(key);
-        if (!CELLS.has(key)) generateChunk(cx, cz);
       }
     }
 
-    // удаляем чанки, которые больше не нужны
-    for (const key of Array.from(CELLS.keys())) {
-      if (!needed.has(key)) {
-        const parts = key.split(",");
-        removeChunk(Number(parts[0]), Number(parts[1]));
+    for (const k of CELLS.keys()) {
+      if (!needed.has(k)) {
+        CELLS.delete(k);
+        heightmap.delete(k);
+        changed = true;
       }
     }
+
+    if (changed) version++;
   }
 
-  // ===== API для otisovka =====
-  function getAllCells() {
+  Game.CUBE_SIZE = CUBE;
+  Game.getTerrainCells = function() {
     const out = [];
-    for (const cells of CELLS.values()) {
-      for (const c of cells) {
-        if (c.topY > 0) out.push(c);
-      }
+    for (const c of CELLS.values()) {
+      if (c.topY > 0) out.push(c);
     }
     return out;
-  }
-
-  Game.getTerrainCells = getAllCells;
+  };
   Game.getTerrainVersion = function() { return version; };
 
-  // ===== Коллизия =====
+  // Коллизия с точностью до кубика 1/80 м.е.
   Game.setTerrainTopAt(function(x, z) {
-    const v = heightmap.get(Math.floor(x) + "," + Math.floor(z));
+    const gx = Math.round(x / CUBE);
+    const gz = Math.round(z / CUBE);
+    const v = heightmap.get(keyOf(gx, gz));
     return v === undefined ? 400 : v;
   });
 
-  // ===== Хук оболочки =====
   const origFrame = window.onGameFrame;
+  let lastGx = null, lastGz = null;
+
   window.onGameFrame = function(dt) {
     if (origFrame) origFrame(dt);
     if (Game.bodies.length === 0) return;
 
-    const player = Game.bodies[0];
-    const v = new THREE.Vector3();
-    Game.camera.getWorldDirection(v);
-    update(player.position, v);
+    const p = Game.bodies[0].position;
+    const gx = Math.round(p.x / CUBE);
+    const gz = Math.round(p.z / CUBE);
+
+    // Обновляем мир только когда игрок сдвинулся хотя бы на 1 кубик
+    if (gx !== lastGx || gz !== lastGz) {
+      lastGx = gx;
+      lastGz = gz;
+      update(p);
+    }
   };
 })();
 </script>
