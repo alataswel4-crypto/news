@@ -9,11 +9,11 @@
 </style>
 </head>
 <body>
-
 <script>
-const SHELL_URL = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/obolocka.html';
-const UI_URL    = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/interfejs_igroka.html';
-const EARTH_URL = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/zemlasol.html';
+const SHELL_URL  = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/obolocka.html';
+const UI_URL     = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/interfejs_igroka.html';
+const EARTH_URL  = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/zemlasol.html';
+const RENDER_URL = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/otisovka.html';
 
 async function loadText(url) {
   const res = await fetch(url + '?t=' + Date.now());
@@ -30,23 +30,23 @@ function extractScripts(html) {
   const scripts = [];
   const re = /<script[^>]*>([\s\S]*?)<\/script>/gi;
   let m;
-  while ((m = re.exec(html)) !== null) {
-    scripts.push(m[1]);
-  }
+  while ((m = re.exec(html)) !== null) scripts.push(m[1]);
   return scripts;
 }
 
 async function build() {
-  const [shellHtml, uiHtml, earthHtml] = await Promise.all([
+  const [shellHtml, uiHtml, earthHtml, renderHtml] = await Promise.all([
     loadText(SHELL_URL),
     loadText(UI_URL),
-    loadText(EARTH_URL)
+    loadText(EARTH_URL),
+    loadText(RENDER_URL)
   ]);
 
-  const shellScripts = extractScripts(shellHtml);
-  const uiBody       = extractBody(uiHtml);
-  const uiScripts    = extractScripts(uiHtml);
-  const earthScripts = extractScripts(earthHtml);
+  const shellScripts  = extractScripts(shellHtml);
+  const uiBody        = extractBody(uiHtml);
+  const uiScripts     = extractScripts(uiHtml);
+  const earthScripts  = extractScripts(earthHtml);
+  const renderScripts = extractScripts(renderHtml);
 
   const combined = `<!DOCTYPE html>
 <html>
@@ -106,6 +106,9 @@ ${uiScripts.join('\n')}
 <\/script>
 <script>
 ${earthScripts.join('\n')}
+<\/script>
+<script>
+${renderScripts.join('\n')}
 <\/script>
 </body>
 </html>`;
