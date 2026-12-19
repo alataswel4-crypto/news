@@ -17,7 +17,7 @@
     return Math.round(getSmoothHeightAt(x, z) / CUBE) * CUBE;
   }
 
-  // Хаотичные жилы соли по сетке кубиков 1/80 м.е. (без решёток и кругов)
+  // Хаотичные жилы соли по сетке кубиков 1/80 м.е. (вероятность ~2% площади)
   function isSaltAt(x, z) {
     const gx = Math.round(x / CUBE);
     const gz = Math.round(z / CUBE);
@@ -28,7 +28,7 @@
       Math.sin(wx * 0.17 + Math.sin(wz * 0.09) * 2.1) * 0.5 +
       Math.cos(wz * 0.14 + Math.cos(wx * 0.08) * 1.9) * 0.5;
 
-    return n > 0.78;
+    return n > 0.935;
   }
 
   Game.CUBE_SIZE = CUBE;
@@ -36,6 +36,7 @@
   Game.getCubeTopAt = getCubeTopAt;
   Game.isSaltAt = isSaltAt;
 
+  // Физика игрока опирается на невидимые кубики 1/80 м.е.
   Game.setTerrainTopAt(function(x, z) {
     return getCubeTopAt(x, z);
   });
