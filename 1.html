@@ -11,10 +11,9 @@
 <body>
 
 <script>
-// ===== Загрузка и склейка =====
-// Файлы лежат на GitHub; можно заменить на локальные пути при необходимости.
 const SHELL_URL = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/obolocka.html';
 const UI_URL    = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/interfejs_igroka.html';
+const EARTH_URL = 'https://raw.githubusercontent.com/alataswel4-crypto/news/main/zemlasol.html';
 
 async function loadText(url) {
   const res = await fetch(url + '?t=' + Date.now());
@@ -38,16 +37,16 @@ function extractScripts(html) {
 }
 
 async function build() {
-  const [shellHtml, uiHtml] = await Promise.all([
+  const [shellHtml, uiHtml, earthHtml] = await Promise.all([
     loadText(SHELL_URL),
-    loadText(UI_URL)
+    loadText(UI_URL),
+    loadText(EARTH_URL)
   ]);
 
-  // Оболочка: скрипты (сцена, физика, чанки)
-  // Интерфейс: body-разметка (UI) + скрипты (ввод, камера)
   const shellScripts = extractScripts(shellHtml);
   const uiBody       = extractBody(uiHtml);
   const uiScripts    = extractScripts(uiHtml);
+  const earthScripts = extractScripts(earthHtml);
 
   const combined = `<!DOCTYPE html>
 <html>
@@ -104,6 +103,9 @@ ${shellScripts.join('\n')}
 <\/script>
 <script>
 ${uiScripts.join('\n')}
+<\/script>
+<script>
+${earthScripts.join('\n')}
 <\/script>
 </body>
 </html>`;
