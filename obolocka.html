@@ -52,6 +52,9 @@ const bodies = [];
 // ===== Коллизия с землёй (по умолчанию — 0, переопределяется землёй) =====
 let terrainTopAt = function(x, z) { return 0; };
 
+// ===== Тип поверхности (по умолчанию — земля, переопределяется землёй) =====
+let groundTypeAt = function(x, z) { return 'earth'; };
+
 function addBody(body) {
   bodies.push(body);
   const { cx, cy, cz } = worldToChunk(body.position);
@@ -66,7 +69,9 @@ Object.assign(window.Game, {
   chunks, bodies, addBody,
   worldToChunk, getOrCreateChunk,
   setTerrainTopAt: function(fn) { terrainTopAt = fn; },
-  getTerrainTopAt: function(x, z) { return terrainTopAt(x, z); }
+  getTerrainTopAt: function(x, z) { return terrainTopAt(x, z); },
+  setGroundTypeAt: function(fn) { groundTypeAt = fn; },
+  getGroundTypeAt: function(x, z) { return groundTypeAt(x, z); }
 });
 
 // ===== Цикл =====
