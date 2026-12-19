@@ -76,8 +76,40 @@
 </style>
 </head>
 <body>
+<style>
+  #inventory {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    gap: 10px;
+    pointer-events: auto;
+  }
+  .slot {
+    width: 52px; height: 52px;
+    border-radius: 10px;
+    background: rgba(0,0,0,0.35);
+    border: 2px solid rgba(255,255,255,0.35);
+    box-sizing: border-box;
+    overflow: hidden;
+    position: relative;
+  }
+  .slot canvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    display: block;
+  }
+  .slot .cnt {
+    position: absolute; right: 4px; bottom: 2px;
+    font-size: 11px; font-weight: 600; color: #fff;
+    text-shadow: 0 1px 2px #000;
+    pointer-events: none;
+  }
+</style>
 
 <div id="ui">
+  
   <div id="joystick-base"><div id="joystick-knob"></div></div>
   <button id="jump-btn">Прыжок</button>
   <div id="inventory">
@@ -304,14 +336,14 @@ function initInterface() {
     while (pickups.length > PICKUP_CAP) {
       scene.remove(pickups.shift());
     }
-
-    // Делаем физическую и визуальную ямку на земле (1 кубик 1/80 м.е. = 0.0125 в глубину)
+    // Делаем физическую и визуальную ямку на земле (используем hit.x и hit.z)
     if (typeof Game.digAt === 'function') {
-      Game.digAt(hit.point.x, hit.point.z, 1.5, n * (1 / 80) / 16);
+      Game.digAt(hit.x, hit.z, 1.5, n * (1 / 80) / 16);
     }
 
     depositBatch(earthN, saltN);
   }
+  
   
 
   function updatePickups(dt) {
