@@ -7,143 +7,119 @@
   }
 
   // ===== Константы =====
-  const CUBE_SIZE = 1 / 80;          // 1 кубик = 1/80 м.е. = 0.0125
-  const BLOCK_MIN = 1;               // минимум кубиков в блоке
-  const BLOCK_MAX = 7;               // максимум кубиков (6 связей)
-  const SALT_CHANCE = 0.02;          // 2% соль
-  const GROUND_CHANCE = 0.90;        // 90% земля
-  // остальные 8% — пустота (ямы, дыры)
+  const CUBE_SIZE = 1 / 80;       // 1 кубик = 1/80 м.е.
+  const TERRAIN_TOP = 400;        // верхний уровень земли
+  const SALT_CHANCE = 0.02;       // 2% соль
+  const GROUND_CHANCE = 0.90;     // 90% земля
+  const VOID_CHANCE = 0.08;       // 8% пустота (ямы, дыры)
 
-  const blocks = [];                 // все блоки (тела)
+  // ===== Карта высот (для коллизии) =====
+  const heightmap = new Map();    // "ix,iz" → topY (в м.е.)
 
-  // ===== Генерация случайной тетрис-формы =====
-  // Возвращает массив смещений кубиков относительно центра блока.
-  function generateBlockShape() {
-    const size = Math.floor(Math.random() * (BLOCK_MAX - BLOCK_MIN + 1)) + BLOCK_MIN;
-    const shape = [{ x: 0, y: 0, z: 0 }];
+  function hkey(x, z) {
+    return Math.floor(x) + "," + Math.floor(z);
+  }
 
+  function setHeight(x, z, topY) {
+    const k = hkey(x, z);
+    const cur = heightmap.get(k);
+    if (cur === undefined || topY > cur) {
+      heightmap.set(k, topY);
+    }
+  }
+
+  function getHeight(x, z) {
+    return heightmap.get(hkey(x, z)) || 0;
+  }
+
+  // ===== Передаём в оболочку =====
+  Game.setTerrainTopAt(getHeight);
+
+  // ===== Генерация тетрис-формы (1–7 кубиков, 6 связей) =====
+  function generateShape() {
+    const size = Math.floor(Math.random() * 7) + 1; // 1…7
+    const shape = [[0, 0, 0]];
     const dirs = [
-      { x: 1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 },
-      { x: 0, y: 1, z: 0 }, { x: 0, y: -1, z: 0 },
-      { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 }
+      [1, 0, 0], [-1, 0, 0],
+      [0, 1, 0], [0, -1, 0],
+      [0, 0, 1], [0, 0, -1]
     ];
-
     while (shape.length < size) {
       const base = shape[Math.floor(Math.random() * shape.length)];
-      const dir = dirs[Math.floor(Math.random() * dirs.length)];
-      const candidate = {
-        x: base.x + dir.x,
-        y: base.y + dir.y,
-        z: base.z + dir.z
-      };
-
-      // Проверка, что кубик ещё не занят
-      if (!shape.some(p => p.x === candidate.x && p.y === candidate.y && p.z === candidate.z)) {
-        shape.push(candidate);
+      const d = dirs[Math.floor(Math.random() * dirs.length)];
+      const c = [base[0] + d[0], base[1] + d[1], base[2] + d[2]];
+      if (!shape.some(p => p[0] === c[0] && p[1] === c[1] && p[2] === c[2])) {
+        shape.push(c);
       }
     }
-
     return shape;
   }
 
-  // ===== Создание блока =====
-  function createBlock(pos, isSalt) {
-    const shape = generateBlockShape();
-
-    // Меш-группа для визуализации
-    const group = new THREE.Group();
-    const color = isSalt ? 0xffffff : 0x8B4513; // белый / коричневый
-    const material = new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
-
-    for (const offset of shape) {
-      const cube = new THREE.Mesh(
-        new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE),
-        material
-      );
-      cube.position.set(
-        offset.x * CUBE_SIZE,
-        offset.y * CUBE_SIZE,
-        offset.z * CUBE_SIZE
-      );
-      group.add(cube);
-    }
-
-    group.position.copy(pos);
-    Game.scene.add(group);
-
-    // Физическое тело
-    const body = {
-      position: { x: pos.x, y: pos.y, z: pos.z },
-      velocity: 0,
-      mesh: group,
-      isSalt: !!isSalt
-    };
-
-    // Регистрируем в оболочке (добавляет в bodies и чанк)
-    if (typeof Game.addBody === 'function') {
-      Game.addBody(body);
-    } else {
-      Game.bodies.push(body);
-    }
-
-    blocks.push(body);
-    return body;
-  }
-
   // ===== Генерация области вокруг игрока =====
-  function generateArea(center) {
-    const radiusChunks = 2;            // радиус в чанках
-    const chunkSize = Game.CHUNK_SIZE; // 100 м.е.
-    const cx = Math.floor(center.x / chunkSize);
-    const cz = Math.floor(center.z / chunkSize);
+  function generateArea(playerPos) {
+    const AREA = 20; // м.е. — квадрат вокруг игрока
+    const px = Math.floor(playerPos.x);
+    const pz = Math.floor(playerPos.z);
 
-    // Количество блоков на чанк (настраивается)
-    const blocksPerChunk = 12;
+    let terrainCells = 0;
+    let voidCells = 0;
 
-    for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
-      for (let dz = -radiusChunks; dz <= radiusChunks; dz++) {
-        const baseX = (cx + dx) * chunkSize;
-        const baseZ = (cz + dz) * chunkSize;
+    for (let dx = -AREA / 2; dx < AREA / 2; dx++) {
+      for (let dz = -AREA / 2; dz < AREA / 2; dz++) {
+        const cellX = px + dx;
+        const cellZ = pz + dz;
+        const k = cellX + "," + cellZ;
 
-        for (let i = 0; i < blocksPerChunk; i++) {
-          const x = baseX + Math.random() * chunkSize;
-          const z = baseZ + Math.random() * chunkSize;
-          // Высота старта — над землёй (чтобы падали)
-          const y = 15 + Math.random() * 15;
+        // Распределение: 8% пустота, 2% соль, 90% земля
+        const r = Math.random();
 
-          const r = Math.random();
-          if (r < SALT_CHANCE) {
-            createBlock(new THREE.Vector3(x, y, z), true);
-          } else if (r < SALT_CHANCE + GROUND_CHANCE) {
-            createBlock(new THREE.Vector3(x, y, z), false);
-          }
-          // иначе — пустота (8%)
+        if (r < VOID_CHANCE) {
+          // Яма — высота 0
+          heightmap.set(k, 0);
+          voidCells++;
+          continue;
         }
+
+        // Верх земли: 400 + возможное вылезание блока (до 403)
+        // На одну клетку — один блок тетриса, его кубики формируют верх
+        const topY = TERRAIN_TOP + Math.random() * 3;
+
+        // Определяем вещество (для будущей отрисовки и взаимодействия)
+        const isSalt = r < VOID_CHANCE + SALT_CHANCE;
+        const isGround = r < VOID_CHANCE + SALT_CHANCE + GROUND_CHANCE;
+
+        // Фиксируем высоту клетки
+        heightmap.set(k, topY);
+        terrainCells++;
+
+        // Блок-тетрис (для будущей отрисовки)
+        // Здесь только формируем форму — меш не создаём
+        const shape = generateShape();
+        // При будущей отрисовке: создать меш из shape с цветом isSalt ? белый : коричневый
+        void shape;
       }
     }
+
+    // Гарантируем, что клетка игрока — не яма
+    const pk = px + "," + pz;
+    if (!heightmap.get(pk)) {
+      heightmap.set(pk, TERRAIN_TOP);
+      voidCells = Math.max(0, voidCells - 1);
+      terrainCells++;
+    }
+
+    console.log('zemlasol: terrain cells=' + terrainCells + ', void cells=' + voidCells);
   }
 
-  // ===== Ожидание появления игрока =====
+  // ===== Ждём появления игрока =====
   function waitForPlayer() {
-    if (Game.bodies.length > 0) {
-      generateArea(Game.bodies[0].position);
+    const player = Game.bodies.find(b => !b.isStatic);
+    if (player) {
+      generateArea(player.position);
     } else {
       setTimeout(waitForPlayer, 100);
     }
   }
-  waitForPlayer();
-
-  // ===== Синхронизация мешей с физикой =====
-  // Оболочка обновляет body.position, но не трогает меши.
-  const originalOnGameFrame = window.onGameFrame;
-  window.onGameFrame = function(dt) {
-    if (originalOnGameFrame) originalOnGameFrame(dt);
-
-    for (const body of blocks) {
-      if (body.mesh) {
-        body.mesh.position.set(body.position.x, body.position.y, body.position.z);
-      }
-    }
-  };
+  setTimeout(waitForPlayer, 300);
 })();
 </script>
