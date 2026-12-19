@@ -55,15 +55,14 @@
     }
   }
 
-  // Белые вкрапления соли прямо на ткани (не двигаются и не размываются)
-  for (let i = 0; i < 45; i++) {
-    const sx = Math.floor(hash(i * 17 + 3) * TEX_SIZE);
-    const sy = Math.floor(hash(i * 31 + 9) * TEX_SIZE);
-    const radius = 3 + Math.floor(hash(i * 53 + 1) * 7);
-    ctx.fillStyle = 'rgba(245, 247, 250, 0.88)';
-    ctx.beginPath();
-    ctx.arc(sx, sy, radius, 0, Math.PI * 2);
-    ctx.fill();
+  // Естественные хаотичные россыпи соли (мелкие кристаллы вместо повторяющихся кругов)
+  for (let i = 0; i < 260; i++) {
+    const sx = Math.floor(hash(i * 97 + 13) * TEX_SIZE);
+    const sy = Math.floor(hash(i * 193 + 29) * TEX_SIZE);
+    const w = 1 + Math.floor(hash(i * 53 + 7) * 3);
+    const h = 1 + Math.floor(hash(i * 71 + 19) * 3);
+    ctx.fillStyle = 'rgba(245, 247, 250, 0.78)';
+    ctx.fillRect(sx, sy, w, h);
   }
 
   const groundTex = new THREE.CanvasTexture(texCanvas);
@@ -72,7 +71,6 @@
   groundTex.anisotropy = 4;
 
   // ===== Равномерная сетка ткани с жёсткой привязкой к мировым координатам =====
-  // Шаг ячейки строго фиксирован (1.0 м.е.), сетка 280×280 м.е.
   const STEP = 1.0;
   const SEGMENTS = 280;
   const HALF_SEG = SEGMENTS / 2;
@@ -100,12 +98,11 @@
       for (let ix = 0; ix <= SEGMENTS; ix++) {
         const wx = snapX + (ix - HALF_SEG) * STEP;
 
-        // Высота строго в мировой точке (wx, wz) — при сдвиге сетки вершины попадают в те же координаты!
         const wy = Game.getSmoothHeightAt(wx, wz);
         posAttr.setXYZ(vIdx, wx, wy, wz);
 
-        // Текстура привязана к мировым координатам (1 повтор текстуры = 16 м.е.)
-        uvAttr.setXY(vIdx, wx / 16, wz / 16);
+        // Текстура привязана к мировым координатам (1 повтор текстуры = 48 м.е.)
+        uvAttr.setXY(vIdx, wx / 48, wz / 48);
 
         vIdx++;
       }
@@ -118,7 +115,7 @@
 
   const origFrame = window.onGameFrame;
   let lastGridX = null, lastGridZ = null;
-  const RECENTER_STEP = 16 * STEP; // Передвигаем окно сетки раз в 16 м.е. строго кратно STEP
+  const RECENTER_STEP = 16 * STEP;
 
   window.onGameFrame = function(dt) {
     if (origFrame) origFrame(dt);
@@ -127,7 +124,6 @@
     const p = Game.bodies[0].position;
     playerMesh.position.set(p.x, p.y + 0.9, p.z);
 
-    // Координата центра всегда кратна RECENTER_STEP (и кратна STEP = 1.0)
     const gx = Math.round(p.x / RECENTER_STEP) * RECENTER_STEP;
     const gz = Math.round(p.z / RECENTER_STEP) * RECENTER_STEP;
 
