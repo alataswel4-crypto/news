@@ -4,33 +4,34 @@
   if (!Game) { console.warn('otisovka: Game not ready'); return; }
   const scene = Game.scene;
 
-  const CUBE = 1 / 80; // Ровный кубик 1/80 м.е.
-  const LAYERS = 3;    // 3 кубика в глубину (поверхность без дыр на ступеньках)
   const MAX_INSTANCES = 180000;
 
-  scene.background = new THREE.Color(0x87CEEB);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  // Небо и плавный туман на горизонте (от 14 до 24 м.е.)
+  const SKY_COLOR = 0x87CEEB;
+  scene.background = new THREE.Color(SKY_COLOR);
+  scene.fog = new THREE.Fog(SKY_COLOR, 14, 24);
+
+  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.95);
   sun.position.set(1, 2, 1);
   scene.add(sun);
 
-  // Игрок (размер под пропорции кубиков: ширина 0.6 м.е., рост 1.8 м.е.)
   const playerMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.6, 1.8, 0.6),
     new THREE.MeshLambertMaterial({ color: 0x4488ff })
   );
   scene.add(playerMesh);
 
-  // Геометрия строго КУБИК 1/80 × 1/80 × 1/80 м.е.
-  const cubeGeo = new THREE.BoxGeometry(CUBE, CUBE, CUBE);
+  // Единичный эталонный куб 1×1×1, который масштабируется строго пропорционально (s, s, s)
+  const unitCube = new THREE.BoxGeometry(1, 1, 1);
 
   const earthMesh = new THREE.InstancedMesh(
-    cubeGeo,
+    unitCube,
     new THREE.MeshLambertMaterial({ color: 0x8B4513 }),
     MAX_INSTANCES
   );
   const saltMesh = new THREE.InstancedMesh(
-    cubeGeo,
+    unitCube,
     new THREE.MeshLambertMaterial({ color: 0xffffff }),
     MAX_INSTANCES
   );
@@ -44,7 +45,6 @@
   scene.add(saltMesh);
 
   const dummy = new THREE.Object3D();
-  dummy.scale.set(1, 1, 1); // Никакого растяжения — только ровные кубы!
   let lastVersion = -1;
 
   function rebuild() {
@@ -54,11 +54,15 @@
 
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i];
+      const s = c.size; // Размер стороны куба (1/80, 8/80 или 40/80 м.е.)
+      const half = s * 0.5;
 
-      // Ставим верхний кубик и LAYERS-1 кубиков строго под ним
-      for (let layer = 0; layer < LAYERS; layer++) {
-        const cy = c.topY - CUBE * 0.5 - layer * CUBE;
-        dummy.position.set(c.x + CUBE * 0.5, cy, c.z + CUBE * 0.5);
+      // Для самых мелких кубиков (1/80) ставим 2 слоя в глубину, чтобы не было щелей на ступеньках
+      const layers = s < 0.02 ? 2 : 1;
+
+      for (let layer = 0; layer < layers; layer++) {
+        dummy.position.set(c.x + half, c.topY - half - layer * s, c.z + half);
+        dummy.scale.set(s, s, s); // Строго равные стороны -> всегда ровный куб!
         dummy.updateMatrix();
 
         if (c.isSalt) {
