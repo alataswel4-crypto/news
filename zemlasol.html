@@ -3,41 +3,40 @@
   const Game = window.Game;
   if (!Game) { console.warn('zemlasol: Game not ready'); return; }
 
-  const CUBE = 1 / 80; // 1 кубик = 1/80 м.е. (1 большой куб = 1 м.е. = 80 кубиков)
+  const CUBE = 1 / 80; // 1 кубик = 1/80 м.е. (0.0125 м.е.)
 
-  // 5 колец детализации: [размер_куба_в_кубиках, радиус_в_м.е.]
-  // Итоговая дальность: 208 м.е. (кубов) во все стороны = 416×416 м.е. (как 13 чанков в Minecraft)
+  // 7 плавных колец: от 1/80 м.е. вблизи до максимум 64/80 (0.8 м.е.) на горизонте
+  // Никаких гигантских кубов в несколько метров — всё остаётся мелкозернистым
   const RINGS = [
-    { step: 1,    maxR: 1.0   }, // 1/80 м.е. (микрокубики под ногами)
-    { step: 10,   maxR: 4.0   }, // 10/80 м.е. (0.125 м.е.)
-    { step: 80,   maxR: 16.0  }, // 1 м.е. (полноразмерные кубы)
-    { step: 320,  maxR: 64.0  }, // 4 м.е.
-    { step: 1280, maxR: 208.0 }  // 16 м.е. (дальний горизонт)
+    { step: 1,  maxR: 3.2   }, // 1/80 м.е. (основная ближняя зона вокруг игрока)
+    { step: 2,  maxR: 6.4   }, // 2/80 м.е. (0.025)
+    { step: 4,  maxR: 12.8  }, // 4/80 м.е. (0.05)
+    { step: 8,  maxR: 25.6  }, // 8/80 м.е. (0.1)
+    { step: 16, maxR: 51.2  }, // 16/80 м.е. (0.2)
+    { step: 32, maxR: 102.4 }, // 32/80 м.е. (0.4)
+    { step: 64, maxR: 179.2 }  // 64/80 м.е. (0.8 м.е. — самый дальний горизонт)
   ];
 
   let visibleCells = [];
   let version = 0;
 
-  // Быстрый детерминированный хеш для соли и микродеталей
   function hash2D(ix, iz) {
     let s = ((ix * 73856093) ^ (iz * 19349663)) >>> 0;
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   }
 
-  // Единая функция высоты земли в любой точке мира (работает и для рендера, и для физики)
   function getSurfaceHeight(x, z) {
-    // Крупные холмы (масштаб десятков м.е.)
+    // Плавные холмы
     const hills =
-      Math.sin(x * 0.04) * Math.cos(z * 0.04) * 14 +
-      Math.sin(x * 0.11 + z * 0.09) * 4;
+      Math.sin(x * 0.045) * Math.cos(z * 0.045) * 10 +
+      Math.sin(x * 0.12 + z * 0.1) * 2.5;
 
-    // Мелкие неровности в 1–3 кубика (1/80 м.е.)
+    // Мелкая зернистость в 1–2 кубика 1/80 м.е.
     const gx = Math.round(x / CUBE);
     const gz = Math.round(z / CUBE);
-    const micro = Math.floor(hash2D(gx, gz) * 3) * CUBE;
+    const micro = Math.floor(hash2D(gx, gz) * 2) * CUBE;
 
-    // Привязываем итоговую высоту строго к сетке 1/80 м.е.
     return Math.round((400 + hills + micro) / CUBE) * CUBE;
   }
 
@@ -53,7 +52,6 @@
       const maxCubes = Math.round(maxR / CUBE);
       const size = step * CUBE;
 
-      // Привязка к сетке текущего уровня, чтобы дальние кубы не дёргались при движении
       const baseGx = Math.floor(pGx / step) * step;
       const baseGz = Math.floor(pGz / step) * step;
 
@@ -68,14 +66,13 @@
           const wx = gx * CUBE;
           const wz = gz * CUBE;
 
-          // Берём высоту в центре блока
           const cx = wx + size * 0.5;
           const cz = wz + size * 0.5;
           const topY = getSurfaceHeight(cx, cz);
 
-          // Соль встречается отдельными жилами (3% площади)
-          const saltNoise = Math.sin(cx * 0.35) * Math.cos(cz * 0.35) + hash2D(gx, gz) * 0.4;
-          const isSalt = saltNoise > 1.15;
+          // Соль мелкими вкраплениями
+          const saltNoise = Math.sin(cx * 0.4) * Math.cos(cz * 0.4) + hash2D(gx, gz) * 0.45;
+          const isSalt = saltNoise > 1.2;
 
           out.push({
             x: wx,
@@ -97,14 +94,13 @@
   Game.getTerrainCells = function() { return visibleCells; };
   Game.getTerrainVersion = function() { return version; };
 
-  // Коллизия с землёй работает мгновенно без поиска по таблицам
   Game.setTerrainTopAt(function(x, z) {
     return getSurfaceHeight(x, z);
   });
 
   const origFrame = window.onGameFrame;
   let lastStepX = null, lastStepZ = null;
-  const UPDATE_STEP = 0.25; // Перестраиваем сетку только когда игрок прошёл 0.25 м.е. (20 кубиков)
+  const UPDATE_STEP = 0.25;
 
   window.onGameFrame = function(dt) {
     if (origFrame) origFrame(dt);
