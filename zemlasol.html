@@ -12,29 +12,24 @@
     return s / 4294967296;
   }
 
-  // Высота невидимых кубиков в любой точке (x, z)
+  // Высота невидимых кубиков в любой точке (x, z) без высокочастотного шума
   function getCubeTopAt(x, z) {
-    // Плавные округлые холмы
     const hills =
       Math.sin(x * 0.04) * Math.cos(z * 0.04) * 12 +
       Math.sin(x * 0.11 + z * 0.09) * 3.5;
 
-    // Микрорельеф по сетке 1/80 м.е. (1–2 кубика)
-    const gx = Math.round(x / CUBE);
-    const gz = Math.round(z / CUBE);
-    const micro = Math.floor(hash2D(gx, gz) * 2) * CUBE;
-
-    return Math.round((400 + hills + micro) / CUBE) * CUBE;
+    return Math.round((400 + hills) / CUBE) * CUBE;
   }
 
-  // Проверка, есть ли соль в этой точке (0..1 для плавного смешивания цветов на ткани)
+  // Плавные жилы соли без мерцающего пиксельного шума
   function getSaltFactorAt(x, z) {
-    const gx = Math.round(x / CUBE);
-    const gz = Math.round(z / CUBE);
-    const noise = Math.sin(x * 0.25) * Math.cos(z * 0.25) + hash2D(gx, gz) * 0.35;
-    if (noise <= 1.05) return 0;
-    return Math.min(1, (noise - 1.05) * 4);
+    const noise =
+      Math.sin(x * 0.22) * Math.cos(z * 0.22) +
+      Math.sin(x * 0.07 - z * 0.09) * 0.45;
+    if (noise <= 0.95) return 0;
+    return Math.min(1, (noise - 0.95) * 2.5);
   }
+  
 
   Game.CUBE_SIZE = CUBE;
   Game.getCubeTopAt = getCubeTopAt;
