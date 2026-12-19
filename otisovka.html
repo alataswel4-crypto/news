@@ -1,0 +1,65 @@
+<script>
+(function() {
+  const Game = window.Game;
+  if (!Game) { console.warn('render: Game not ready'); return; }
+  const scene = Game.scene;
+
+  // ===== Небо =====
+  scene.background = new THREE.Color(0x87CEEB);
+
+  // ===== Свет =====
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+  sun.position.set(100, 200, 100);
+  scene.add(sun);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+
+  // ===== Игрок =====
+  const playerMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0x4488ff })
+  );
+  playerMesh.position.set(500, 500, 500);
+  scene.add(playerMesh);
+
+  // ===== Земля и соль =====
+  const terrainGroup = new THREE.Group();
+  scene.add(terrainGroup);
+
+  const earthMat = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+  const saltMat  = new THREE.MeshStandardMaterial({ color: 0xffffff });
+
+  let terrainBuilt = false;
+
+  function buildTerrain() {
+    if (terrainBuilt) return;
+    const cells = Game.terrainCells;
+    if (!cells || cells.length === 0) return;
+    terrainBuilt = true;
+
+    for (const c of cells) {
+      if (c.topY <= 0) continue; // пустота — не рисуем
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(1, c.topY, 1),
+        c.isSalt ? saltMat : earthMat
+      );
+      mesh.position.set(c.cx + 0.5, c.topY / 2, c.cz + 0.5);
+      terrainGroup.add(mesh);
+    }
+
+    console.log('render: terrain meshes = ' + terrainGroup.children.length);
+  }
+
+  // ===== Хук оболочки =====
+  const origFrame = window.onGameFrame;
+  window.onGameFrame = function(dt) {
+    if (origFrame) origFrame(dt);
+
+    buildTerrain();
+
+    if (Game.bodies.length > 0) {
+      const p = Game.bodies[0];
+      playerMesh.position.set(p.position.x, p.position.y + 0.5, p.position.z);
+    }
+  };
+})();
+</script>
