@@ -4,26 +4,24 @@
   if (!Game) { console.warn('otisovka: Game not ready'); return; }
   const scene = Game.scene;
 
-  const MAX_INSTANCES = 60000;
+  const MAX_INSTANCES = 260000;
 
-  // Небо и туман на горизонте (плавное растворение на дистанции 110–195 кубов)
+  // Небо и мягкий туман на горизонте (95–175 м.е.)
   const SKY_COLOR = 0x87CEEB;
   scene.background = new THREE.Color(SKY_COLOR);
-  scene.fog = new THREE.Fog(SKY_COLOR, 110, 195);
+  scene.fog = new THREE.Fog(SKY_COLOR, 95, 175);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.65));
   const sun = new THREE.DirectionalLight(0xffffff, 0.95);
   sun.position.set(1, 2, 1);
   scene.add(sun);
 
-  // Игрок (рост 1.8 м.е. = почти 2 больших куба, как в Minecraft)
   const playerMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.6, 1.8, 0.6),
     new THREE.MeshLambertMaterial({ color: 0x4488ff })
   );
   scene.add(playerMesh);
 
-  // Эталонный куб 1×1×1, масштабируется всегда одинаково по всем 3 осям (s, s, s)
   const unitCube = new THREE.BoxGeometry(1, 1, 1);
 
   const earthMesh = new THREE.InstancedMesh(
@@ -58,8 +56,8 @@
       const s = c.size;
       const half = s * 0.5;
 
-      // Для микрокубиков под ногами ставим 2 кубика в глубину, чтобы не просвечивали ступеньки
-      const layers = s < 0.02 ? 2 : 1;
+      // Ставим 2 кубика в глубину для заполнения перепадов на склонах
+      const layers = 2;
 
       for (let layer = 0; layer < layers; layer++) {
         dummy.position.set(c.x + half, c.topY - half - layer * s, c.z + half);
