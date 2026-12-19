@@ -25,10 +25,9 @@ document.body.appendChild(renderer.domElement);
 // ===== Константы =====
 const G = 9.80665;        // м/с²
 const CHUNK_SIZE = 100;   // 1 чанк = 100 м.е.³
+const VIEW_RADIUS_CHUNKS = 3; // поле зрения = 3 чанка в каждую сторону
 
 // ===== Чанкование =====
-// Чанк — пустая единица пространства 100×100×100.
-// Объектов в этом файле чанк не содержит; только инфраструктура.
 const chunks = new Map(); // ключ "cx,cy,cz" → { cx, cy, cz, objects: [] }
 
 function chunkKey(cx, cy, cz) {
@@ -58,6 +57,33 @@ function getChunkAt(pos) {
   return getOrCreateChunk(cx, cy, cz);
 }
 
+// ===== Активные чанки вокруг игрока =====
+// Создаёт/удаляет чанки так, чтобы в радиусе VIEW_RADIUS_CHUNKS от игрока
+// все чанки существовали, а за пределами — удалялись.
+function updateActiveChunks(playerPos) {
+  const center = worldToChunk(playerPos);
+
+  // 1. Создаём недостающие чанки в радиусе
+  for (let dx = -VIEW_RADIUS_CHUNKS; dx <= VIEW_RADIUS_CHUNKS; dx++) {
+    for (let dy = -VIEW_RADIUS_CHUNKS; dy <= VIEW_RADIUS_CHUNKS; dy++) {
+      for (let dz = -VIEW_RADIUS_CHUNKS; dz <= VIEW_RADIUS_CHUNKS; dz++) {
+        getOrCreateChunk(center.cx + dx, center.cy + dy, center.cz + dz);
+      }
+    }
+  }
+
+  // 2. Удаляем чанки за пределами радиуса (освобождаем память)
+  for (const [key, chunk] of chunks) {
+    if (
+      Math.abs(chunk.cx - center.cx) > VIEW_RADIUS_CHUNKS ||
+      Math.abs(chunk.cy - center.cy) > VIEW_RADIUS_CHUNKS ||
+      Math.abs(chunk.cz - center.cz) > VIEW_RADIUS_CHUNKS
+    ) {
+      chunks.delete(key);
+    }
+  }
+}
+
 // ===== Физика =====
 const bodies = [];
 
@@ -70,6 +96,9 @@ bodies.push(body);
 
 // Регистрируем тело в его чанке
 getChunkAt(body.position).objects.push(body);
+
+// Первичная генерация чанков вокруг спавна
+updateActiveChunks(body.position);
 
 // ===== Главный цикл =====
 let last = performance.now();
@@ -90,6 +119,9 @@ function animate(now) {
       b.velocity = 0;
     }
   }
+
+  // Обновляем активные чанки вокруг тела
+  updateActiveChunks(body.position);
 
   renderer.render(scene, camera);
 }
