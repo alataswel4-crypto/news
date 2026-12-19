@@ -17,12 +17,14 @@
   sun.position.set(1, 2.2, 1.3);
   scene.add(sun);
 
-  // Игрок
+  // Игрок (скрыт для вида от первого лица)
   const playerMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.6, 1.8, 0.6),
     new THREE.MeshLambertMaterial({ color: 0x4488ff })
   );
+  playerMesh.visible = false;
   scene.add(playerMesh);
+  
 
   // ===== Единое полотно ("коричневая ткань") =====
   // Сетка 220×220 вершин: вблизи ячейка плотная (сглаживает кубики 1/80), к краям плавно растягивается до 150 м.е.
@@ -68,15 +70,17 @@
     gridOffsets[i] = mapOffset(norm);
   }
 
-  // Сглаженная выборка по невидимым кубикам 1/80 м.е. (усредняет соседние кубики, чтобы ткань плавно огибала их)
+  // Мягкое сглаживание ткани поверх невидимых кубиков 1/80 м.е. (убирает резкую решётку треугольников)
   function sampleSmoothedCube(wx, wz) {
+    const step = 0.08;
     const h0 = Game.getCubeTopAt(wx, wz);
-    const h1 = Game.getCubeTopAt(wx + CUBE, wz);
-    const h2 = Game.getCubeTopAt(wx - CUBE, wz);
-    const h3 = Game.getCubeTopAt(wx, wz + CUBE);
-    const h4 = Game.getCubeTopAt(wx, wz - CUBE);
+    const h1 = Game.getCubeTopAt(wx + step, wz);
+    const h2 = Game.getCubeTopAt(wx - step, wz);
+    const h3 = Game.getCubeTopAt(wx, wz + step);
+    const h4 = Game.getCubeTopAt(wx, wz - step);
     return (h0 * 2 + h1 + h2 + h3 + h4) / 6;
   }
+  
 
   function updateCloth(centerX, centerZ) {
     const stride = SEGMENTS + 1;
