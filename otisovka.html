@@ -113,8 +113,8 @@
 
   const origFrame = window.onGameFrame;
   let lastSnapX = null, lastSnapZ = null;
-  const SNAP_STEP = 0.25; // Перетягиваем ткань при сдвиге игрока на 0.25 м.е.
-
+  const SNAP_STEP = 2.0; // Перетягиваем ткань редко (раз в 2 м.е.), чтобы картинка не мельтешила при ходьбе
+  
   window.onGameFrame = function(dt) {
     if (origFrame) origFrame(dt);
     if (Game.bodies.length === 0) return;
