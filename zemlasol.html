@@ -17,7 +17,7 @@
     return Math.round(getSmoothHeightAt(x, z) / CUBE) * CUBE;
   }
 
-  // Редкие островки соли по сетке кубиков 1/80 м.е. (вероятность ~0,2% площади)
+  // Сверхредкие залежи соли по сетке кубиков 1/80 м.е. (вероятность ~0,002% площади)
   function isSaltAt(x, z) {
     const gx = Math.round(x / CUBE);
     const gz = Math.round(z / CUBE);
@@ -25,10 +25,10 @@
     const wz = gz * CUBE;
 
     const n =
-      Math.sin(wx * 0.09 + Math.sin(wz * 0.05) * 2.1) * 0.5 +
-      Math.cos(wz * 0.08 + Math.cos(wx * 0.045) * 1.9) * 0.5;
+      Math.sin(wx * 0.045 + Math.sin(wz * 0.025) * 2.1) * 0.5 +
+      Math.cos(wz * 0.04 + Math.cos(wx * 0.022) * 1.9) * 0.5;
 
-    return n > 0.992;
+    return n > 0.9999;
   }
 
   Game.CUBE_SIZE = CUBE;
