@@ -50,26 +50,25 @@ function getOrCreateChunk(cx, cy, cz) {
 const bodies = [];
 
 // ===== Рельеф =====
-// Базовую поверхность задаёт zemlasol, поверх неё — карта выкопанного.
 let rawTerrainTopAt = function(x, z) { return 0; };
 
-// ===== Разрушение рельефа (добыча) =====
-const DIG_CELL = 1;        // размер ячейки копания, м
-const MAX_DIG = 20;        // максимальная глубина ямы, м
-const digMap = new Map();  // "cx,cz" -> выкопанная глубина
+// ===== Тип поверхности (по умолчанию — земля) =====
+let groundTypeAt = function(x, z) { return 'earth'; };
+
+// ===== Копание =====
+const DIG_CELL = 1;
+const MAX_DIG = 20;
+const digMap = new Map();
 const digListeners = new Set();
 
 function getDigDepthAt(x, z) {
   return digMap.get(Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL)) || 0;
 }
 
-// Итоговая высота поверхности = базовая минус выкопанное
 function terrainTopAt(x, z) {
   return rawTerrainTopAt(x, z) - getDigDepthAt(x, z);
 }
 
-// Выкопать: в круге радиуса radius углубить на depth.
-// Сообщает слушателям (отрисовке), какие ячейки изменились.
 function digAt(x, z, radius, depth) {
   const cells = [];
   for (let cx = Math.floor((x - radius) / DIG_CELL); cx <= Math.floor((x + radius) / DIG_CELL); cx++) {
@@ -105,11 +104,12 @@ Object.assign(window.Game, {
   G, CHUNK_SIZE,
   chunks, bodies, addBody,
   worldToChunk, getOrCreateChunk,
+  DIG_CELL,
+  digAt, getDigDepthAt,
   setTerrainTopAt: function(fn) { rawTerrainTopAt = fn; },
   getTerrainTopAt: function(x, z) { return terrainTopAt(x, z); },
-  digAt,
-  getDigDepthAt,
-  DIG_CELL,
+  setGroundTypeAt: function(fn) { groundTypeAt = fn; },
+  getGroundTypeAt: function(x, z) { return groundTypeAt(x, z); },
   onDigChange: function(fn) { digListeners.add(fn); }
 });
 
