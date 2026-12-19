@@ -49,8 +49,47 @@ function getOrCreateChunk(cx, cy, cz) {
 // ===== Тела =====
 const bodies = [];
 
-// ===== Коллизия с землёй (по умолчанию — 0, переопределяется землёй) =====
-let terrainTopAt = function(x, z) { return 0; };
+// ===== Рельеф =====
+let rawTerrainTopAt = function(x, z) { return 0; };
+
+// ===== Тип поверхности (по умолчанию — земля) =====
+let groundTypeAt = function(x, z) { return 'earth'; };
+
+// ===== Копание =====
+const DIG_CELL = 1;
+const MAX_DIG = 20;
+const digMap = new Map();
+const digListeners = new Set();
+
+function getDigDepthAt(x, z) {
+  return digMap.get(Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL)) || 0;
+}
+
+function terrainTopAt(x, z) {
+  return rawTerrainTopAt(x, z) - getDigDepthAt(x, z);
+}
+
+function digAt(x, z, radius, depth) {
+  const cells = [];
+  for (let cx = Math.floor((x - radius) / DIG_CELL); cx <= Math.floor((x + radius) / DIG_CELL); cx++) {
+    for (let cz = Math.floor((z - radius) / DIG_CELL); cz <= Math.floor((z + radius) / DIG_CELL); cz++) {
+      const wx = (cx + 0.5) * DIG_CELL;
+      const wz = (cz + 0.5) * DIG_CELL;
+      const dx = wx - x, dz = wz - z;
+      if (dx * dx + dz * dz > radius * radius) continue;
+      const key = cx + "," + cz;
+      const cur = digMap.get(key) || 0;
+      const next = Math.min(cur + depth, MAX_DIG);
+      if (next !== cur) {
+        digMap.set(key, next);
+        cells.push(cx, cz);
+      }
+    }
+  }
+  if (cells.length) {
+    for (const fn of digListeners) fn(cells);
+  }
+}
 
 function addBody(body) {
   bodies.push(body);
@@ -65,8 +104,13 @@ Object.assign(window.Game, {
   G, CHUNK_SIZE,
   chunks, bodies, addBody,
   worldToChunk, getOrCreateChunk,
-  setTerrainTopAt: function(fn) { terrainTopAt = fn; },
-  getTerrainTopAt: function(x, z) { return terrainTopAt(x, z); }
+  DIG_CELL,
+  digAt, getDigDepthAt,
+  setTerrainTopAt: function(fn) { rawTerrainTopAt = fn; },
+  getTerrainTopAt: function(x, z) { return terrainTopAt(x, z); },
+  setGroundTypeAt: function(fn) { groundTypeAt = fn; },
+  getGroundTypeAt: function(x, z) { return groundTypeAt(x, z); },
+  onDigChange: function(fn) { digListeners.add(fn); }
 });
 
 // ===== Цикл =====
