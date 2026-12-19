@@ -4,92 +4,128 @@
   if (!Game) { console.warn('otisovka: Game not ready'); return; }
   const scene = Game.scene;
 
-  const CUBE = 1 / 80; // Только один размер: строго 1/80 м.е.
-  const MAX_INSTANCES = 260000;
+  const CUBE = 1 / 80; // Шаг сетки невидимых кубиков
 
-  // Небо и туман, который мягко прячет дальний край мелких кубиков
+  // Небо и мягкий туман на горизонте (видимость до 150 м.е. во все стороны!)
   const SKY_COLOR = 0x87CEEB;
   scene.background = new THREE.Color(SKY_COLOR);
-  scene.fog = new THREE.Fog(SKY_COLOR, 4.5, 8.2);
+  scene.fog = new THREE.Fog(SKY_COLOR, 75, 145);
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
-  const sun = new THREE.DirectionalLight(0xffffff, 0.95);
-  sun.position.set(1, 2, 1);
+  // Освещение для мягких объёмных теней на склонах ткани
+  scene.add(new THREE.HemisphereLight(0xddeeff, 0x5c3a21, 0.7));
+  const sun = new THREE.DirectionalLight(0xfff5e4, 0.95);
+  sun.position.set(1, 2.2, 1.3);
   scene.add(sun);
 
+  // Игрок
   const playerMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.6, 1.8, 0.6),
     new THREE.MeshLambertMaterial({ color: 0x4488ff })
   );
   scene.add(playerMesh);
 
-  // Геометрия строго 1/80 × 1/80 × 1/80 м.е.
-  const cubeGeo = new THREE.BoxGeometry(CUBE, CUBE, CUBE);
+  // ===== Единое полотно ("коричневая ткань") =====
+  // Сетка 220×220 вершин: вблизи ячейка плотная (сглаживает кубики 1/80), к краям плавно растягивается до 150 м.е.
+  const SEGMENTS = 220;
+  const HALF_VERTS = SEGMENTS / 2;
+  const MAX_RADIUS = 150; // Дальность обзора 150 м.е. (300×300 м.е.)
 
-  const earthMesh = new THREE.InstancedMesh(
-    cubeGeo,
-    new THREE.MeshLambertMaterial({ color: 0x8B4513 }),
-    MAX_INSTANCES
-  );
-  const saltMesh = new THREE.InstancedMesh(
-    cubeGeo,
-    new THREE.MeshLambertMaterial({ color: 0xffffff }),
-    MAX_INSTANCES
-  );
+  const clothGeo = new THREE.PlaneGeometry(1, 1, SEGMENTS, SEGMENTS);
+  clothGeo.rotateX(-Math.PI / 2); // Кладем ткань горизонтально
 
-  earthMesh.frustumCulled = false;
-  saltMesh.frustumCulled = false;
-  earthMesh.count = 0;
-  saltMesh.count = 0;
+  const posAttr = clothGeo.attributes.position;
+  const vertexCount = posAttr.count;
+  const colors = new Float32Array(vertexCount * 3);
+  clothGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  scene.add(earthMesh);
-  scene.add(saltMesh);
+  const clothMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.92, // Матовая фактура земли без пластикового блеска
+    metalness: 0.02
+  });
 
-  const dummy = new THREE.Object3D();
-  dummy.scale.set(1, 1, 1); // Никакого изменения размера — только кубики 1/80
-  let lastVersion = -1;
+  const clothMesh = new THREE.Mesh(clothGeo, clothMat);
+  clothMesh.frustumCulled = false;
+  scene.add(clothMesh);
 
-  function rebuild() {
-    const cells = Game.getTerrainCells();
-    let eIdx = 0;
-    let sIdx = 0;
-    const half = CUBE * 0.5;
+  // Цвета земли и соли
+  const EARTH_R = 0.48, EARTH_G = 0.26, EARTH_B = 0.11; // Насыщенный коричневый
+  const SALT_R  = 0.95, SALT_G  = 0.96, SALT_B  = 0.98; // Белая соль
 
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
+  // Нелинейная сетка: мелкий шаг у ног игрока (эффект округлых кубиков 1/80) и широкий к горизонту
+  function mapOffset(norm) {
+    // norm от -1 до 1
+    const sign = norm < 0 ? -1 : 1;
+    const a = Math.abs(norm);
+    // Кубическая кривая даёт высокую плотность точек прямо вокруг персонажа
+    return sign * (a * 12 + a * a * a * (MAX_RADIUS - 12));
+  }
 
-      // 2 кубика в глубину (верхний + 1 под ним), чтобы не было щелей на ступеньках
-      for (let layer = 0; layer < 2; layer++) {
-        dummy.position.set(c.x + half, c.topY - half - layer * CUBE, c.z + half);
-        dummy.updateMatrix();
+  // Предрасчёт смещений сетки по X и Z
+  const gridOffsets = new Float32Array(SEGMENTS + 1);
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const norm = (i / HALF_VERTS) - 1;
+    gridOffsets[i] = mapOffset(norm);
+  }
 
-        if (c.isSalt) {
-          if (sIdx < MAX_INSTANCES) saltMesh.setMatrixAt(sIdx++, dummy.matrix);
-        } else {
-          if (eIdx < MAX_INSTANCES) earthMesh.setMatrixAt(eIdx++, dummy.matrix);
-        }
+  // Сглаженная выборка по невидимым кубикам 1/80 м.е. (усредняет соседние кубики, чтобы ткань плавно огибала их)
+  function sampleSmoothedCube(wx, wz) {
+    const h0 = Game.getCubeTopAt(wx, wz);
+    const h1 = Game.getCubeTopAt(wx + CUBE, wz);
+    const h2 = Game.getCubeTopAt(wx - CUBE, wz);
+    const h3 = Game.getCubeTopAt(wx, wz + CUBE);
+    const h4 = Game.getCubeTopAt(wx, wz - CUBE);
+    return (h0 * 2 + h1 + h2 + h3 + h4) / 6;
+  }
+
+  function updateCloth(centerX, centerZ) {
+    const stride = SEGMENTS + 1;
+    let vIdx = 0;
+
+    for (let iz = 0; iz <= SEGMENTS; iz++) {
+      const wz = centerZ + gridOffsets[iz];
+      for (let ix = 0; ix <= SEGMENTS; ix++) {
+        const wx = centerX + gridOffsets[ix];
+
+        // Ткань ложится поверх невидимых кубиков 1/80 м.е.
+        const wy = sampleSmoothedCube(wx, wz);
+        posAttr.setXYZ(vIdx, wx, wy, wz);
+
+        // Окрашиваем ткань в цвет земли с вкраплениями соли
+        const salt = Game.getSaltFactorAt(wx, wz);
+        const cOffset = vIdx * 3;
+        colors[cOffset]     = EARTH_R + (SALT_R - EARTH_R) * salt;
+        colors[cOffset + 1] = EARTH_G + (SALT_G - EARTH_G) * salt;
+        colors[cOffset + 2] = EARTH_B + (SALT_B - EARTH_B) * salt;
+
+        vIdx++;
       }
     }
 
-    earthMesh.count = eIdx;
-    saltMesh.count = sIdx;
-    earthMesh.instanceMatrix.needsUpdate = true;
-    saltMesh.instanceMatrix.needsUpdate = true;
+    posAttr.needsUpdate = true;
+    clothGeo.attributes.color.needsUpdate = true;
+    clothGeo.computeVertexNormals(); // Пересчёт мягких теней на складках ткани
   }
 
   const origFrame = window.onGameFrame;
+  let lastSnapX = null, lastSnapZ = null;
+  const SNAP_STEP = 0.25; // Перетягиваем ткань при сдвиге игрока на 0.25 м.е.
+
   window.onGameFrame = function(dt) {
     if (origFrame) origFrame(dt);
+    if (Game.bodies.length === 0) return;
 
-    const v = Game.getTerrainVersion();
-    if (v !== lastVersion) {
-      lastVersion = v;
-      rebuild();
-    }
+    const p = Game.bodies[0].position;
+    playerMesh.position.set(p.x, p.y + 0.9, p.z);
 
-    if (Game.bodies.length > 0) {
-      const p = Game.bodies[0];
-      playerMesh.position.set(p.position.x, p.position.y + 0.9, p.position.z);
+    // Привязка к шагу сетки, чтобы волны на ткани не «плыли» под ногами при ходьбе
+    const sx = Math.round(p.x / SNAP_STEP) * SNAP_STEP;
+    const sz = Math.round(p.z / SNAP_STEP) * SNAP_STEP;
+
+    if (sx !== lastSnapX || sz !== lastSnapZ) {
+      lastSnapX = sx;
+      lastSnapZ = sz;
+      updateCloth(sx, sz);
     }
   };
 })();
