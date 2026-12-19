@@ -113,7 +113,7 @@
 
   const origFrame = window.onGameFrame;
   let lastSnapX = null, lastSnapZ = null;
-  const SNAP_STEP = 2.0; // Перетягиваем ткань редко (раз в 2 м.е.), чтобы картинка не мельтешила при ходьбе
+  const SNAP_STEP = 16.0; // Перетягиваем ткань раз в 16 м.е., чтобы поверхность оставалась неподвижной при ходьбе
   
   window.onGameFrame = function(dt) {
     if (origFrame) origFrame(dt);
