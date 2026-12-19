@@ -2,43 +2,31 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Физика</title>
-<style>
-  body { margin: 0; overflow: hidden; background: #000; }
-  canvas { display: block; }
-</style>
+<title>Оболочка</title>
 </head>
 <body>
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
+// ===== Экспорт =====
+window.Game = window.Game || {};
+
 // ===== Сцена =====
 const scene = new THREE.Scene();
-
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 1000);
-camera.position.set(0, 5, 10);
-camera.lookAt(0, 0, 0);
-
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 5000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
 // ===== Константы =====
-const G = 9.80665;        // м/с²
-const CHUNK_SIZE = 100;   // 1 чанк = 100 м.е.³
-const VIEW_RADIUS_CHUNKS = 3; // поле зрения = 3 чанка в каждую сторону
+const G = 9.80665;
+const CHUNK_SIZE = 100;
+const VIEW_RADIUS_CHUNKS = 3;
 
-// ===== Направление взгляда игрока =====
-// В этом файле камера смотрит из (0,5,10) в (0,0,0) — направление (0,-5,-10)
-// Но для отсечения чанков используем направление камеры.
-const viewDir = new THREE.Vector3();
-camera.getWorldDirection(viewDir); // единичный вектор взгляда
+// ===== Чанки =====
+const chunks = new Map();
 
-// ===== Чанкование =====
-const chunks = new Map(); // ключ "cx,cy,cz" → { cx, cy, cz, objects: [] }
-
-function chunkKey(cx, cy, cz) {
-  return cx + ',' + cy + ',' + cz;
-}
+function chunkKey(cx, cy, cz) { return cx + ',' + cy + ',' + cz; }
 
 function worldToChunk(pos) {
   return {
@@ -63,98 +51,91 @@ function getChunkAt(pos) {
   return getOrCreateChunk(cx, cy, cz);
 }
 
-// ===== Проверка: чанк впереди камеры? =====
-// Берём центр чанка, вектор от камеры к нему, скалярное произведение
-// с направлением взгляда. Если dot >= 0 — чанк впереди (виден),
-// если dot < 0 — позади (отсекаем).
+// ===== Отсечение по взгляду камеры =====
+const viewDir = new THREE.Vector3();
+
 function isChunkInView(cx, cy, cz) {
-  const chunkCenter = new THREE.Vector3(
+  const center = new THREE.Vector3(
     (cx + 0.5) * CHUNK_SIZE,
     (cy + 0.5) * CHUNK_SIZE,
     (cz + 0.5) * CHUNK_SIZE
   );
-  const toChunk = chunkCenter.clone().sub(camera.position);
+  const toChunk = center.clone().sub(camera.position);
   return toChunk.dot(viewDir) >= 0;
 }
 
-// ===== Активные чанки вокруг игрока =====
-// Создаёт/удаляет чанки так, чтобы в радиусе VIEW_RADIUS_CHUNKS от игрока
-// существовали только чанки в поле зрения (впереди камеры).
 function updateActiveChunks(playerPos) {
   const center = worldToChunk(playerPos);
-
-  // 1. Создаём недостающие чанки в радиусе, но только впереди камеры
   for (let dx = -VIEW_RADIUS_CHUNKS; dx <= VIEW_RADIUS_CHUNKS; dx++) {
     for (let dy = -VIEW_RADIUS_CHUNKS; dy <= VIEW_RADIUS_CHUNKS; dy++) {
       for (let dz = -VIEW_RADIUS_CHUNKS; dz <= VIEW_RADIUS_CHUNKS; dz++) {
-        const cx = center.cx + dx;
-        const cy = center.cy + dy;
-        const cz = center.cz + dz;
-
-        // Отсечение: чанк за спиной — не создаём
+        const cx = center.cx + dx, cy = center.cy + dy, cz = center.cz + dz;
         if (!isChunkInView(cx, cy, cz)) continue;
-
         getOrCreateChunk(cx, cy, cz);
       }
     }
   }
-
-  // 2. Удаляем чанки, которые вышли за радиус или оказались позади камеры
   for (const [key, chunk] of chunks) {
     const outOfRadius =
       Math.abs(chunk.cx - center.cx) > VIEW_RADIUS_CHUNKS ||
       Math.abs(chunk.cy - center.cy) > VIEW_RADIUS_CHUNKS ||
       Math.abs(chunk.cz - center.cz) > VIEW_RADIUS_CHUNKS;
-
-    const behindCamera = !isChunkInView(chunk.cx, chunk.cy, chunk.cz);
-
-    if (outOfRadius || behindCamera) {
+    if (outOfRadius || !isChunkInView(chunk.cx, chunk.cy, chunk.cz)) {
       chunks.delete(key);
     }
   }
 }
 
-// ===== Физика =====
+// ===== Тела =====
 const bodies = [];
 
-// Физическое тело без меша
-const body = {
-  position: { x: 0, y: 10, z: 0 },
-  velocity: 0
-};
-bodies.push(body);
+function addBody(body) {
+  bodies.push(body);
+  getChunkAt(body.position).objects.push(body);
+  return body;
+}
 
-// Регистрируем тело в его чанке
-getChunkAt(body.position).objects.push(body);
+// ===== Экспорт в Game =====
+Object.assign(window.Game, {
+  scene, camera, renderer,
+  G, CHUNK_SIZE, VIEW_RADIUS_CHUNKS,
+  chunks, bodies,
+  addBody,
+  worldToChunk, getOrCreateChunk, getChunkAt,
+  updateActiveChunks,
+  isChunkInView,
+  viewDir
+});
 
-// Первичная генерация чанков вокруг спавна
-updateActiveChunks(body.position);
-
-// ===== Главный цикл =====
+// ===== Цикл =====
 let last = performance.now();
 
 function animate(now) {
   requestAnimationFrame(animate);
-
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
 
+  // Физика
   for (const b of bodies) {
     b.velocity += G * dt;
     b.position.y -= b.velocity * dt;
-
-    // Граница на y = 0
     if (b.position.y <= 0) {
       b.position.y = 0;
       b.velocity = 0;
     }
   }
 
-  // Обновляем направление взгляда (камера может двигаться)
+  // Направление взгляда
   camera.getWorldDirection(viewDir);
 
-  // Обновляем активные чанки вокруг тела
-  updateActiveChunks(body.position);
+  // Чанки вокруг первого тела (или вокруг камеры, если тел нет)
+  const focus = bodies.length ? bodies[0].position : camera.position;
+  updateActiveChunks(focus);
+
+  // Хук интерфейса
+  if (typeof window.onGameFrame === 'function') {
+    window.onGameFrame(dt);
+  }
 
   renderer.render(scene, camera);
 }
