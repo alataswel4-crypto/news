@@ -27,6 +27,12 @@ const G = 9.80665;        // м/с²
 const CHUNK_SIZE = 100;   // 1 чанк = 100 м.е.³
 const VIEW_RADIUS_CHUNKS = 3; // поле зрения = 3 чанка в каждую сторону
 
+// ===== Направление взгляда игрока =====
+// В этом файле камера смотрит из (0,5,10) в (0,0,0) — направление (0,-5,-10)
+// Но для отсечения чанков используем направление камеры.
+const viewDir = new THREE.Vector3();
+camera.getWorldDirection(viewDir); // единичный вектор взгляда
+
 // ===== Чанкование =====
 const chunks = new Map(); // ключ "cx,cy,cz" → { cx, cy, cz, objects: [] }
 
@@ -57,28 +63,52 @@ function getChunkAt(pos) {
   return getOrCreateChunk(cx, cy, cz);
 }
 
+// ===== Проверка: чанк впереди камеры? =====
+// Берём центр чанка, вектор от камеры к нему, скалярное произведение
+// с направлением взгляда. Если dot >= 0 — чанк впереди (виден),
+// если dot < 0 — позади (отсекаем).
+function isChunkInView(cx, cy, cz) {
+  const chunkCenter = new THREE.Vector3(
+    (cx + 0.5) * CHUNK_SIZE,
+    (cy + 0.5) * CHUNK_SIZE,
+    (cz + 0.5) * CHUNK_SIZE
+  );
+  const toChunk = chunkCenter.clone().sub(camera.position);
+  return toChunk.dot(viewDir) >= 0;
+}
+
 // ===== Активные чанки вокруг игрока =====
 // Создаёт/удаляет чанки так, чтобы в радиусе VIEW_RADIUS_CHUNKS от игрока
-// все чанки существовали, а за пределами — удалялись.
+// существовали только чанки в поле зрения (впереди камеры).
 function updateActiveChunks(playerPos) {
   const center = worldToChunk(playerPos);
 
-  // 1. Создаём недостающие чанки в радиусе
+  // 1. Создаём недостающие чанки в радиусе, но только впереди камеры
   for (let dx = -VIEW_RADIUS_CHUNKS; dx <= VIEW_RADIUS_CHUNKS; dx++) {
     for (let dy = -VIEW_RADIUS_CHUNKS; dy <= VIEW_RADIUS_CHUNKS; dy++) {
       for (let dz = -VIEW_RADIUS_CHUNKS; dz <= VIEW_RADIUS_CHUNKS; dz++) {
-        getOrCreateChunk(center.cx + dx, center.cy + dy, center.cz + dz);
+        const cx = center.cx + dx;
+        const cy = center.cy + dy;
+        const cz = center.cz + dz;
+
+        // Отсечение: чанк за спиной — не создаём
+        if (!isChunkInView(cx, cy, cz)) continue;
+
+        getOrCreateChunk(cx, cy, cz);
       }
     }
   }
 
-  // 2. Удаляем чанки за пределами радиуса (освобождаем память)
+  // 2. Удаляем чанки, которые вышли за радиус или оказались позади камеры
   for (const [key, chunk] of chunks) {
-    if (
+    const outOfRadius =
       Math.abs(chunk.cx - center.cx) > VIEW_RADIUS_CHUNKS ||
       Math.abs(chunk.cy - center.cy) > VIEW_RADIUS_CHUNKS ||
-      Math.abs(chunk.cz - center.cz) > VIEW_RADIUS_CHUNKS
-    ) {
+      Math.abs(chunk.cz - center.cz) > VIEW_RADIUS_CHUNKS;
+
+    const behindCamera = !isChunkInView(chunk.cx, chunk.cy, chunk.cz);
+
+    if (outOfRadius || behindCamera) {
       chunks.delete(key);
     }
   }
@@ -119,6 +149,9 @@ function animate(now) {
       b.velocity = 0;
     }
   }
+
+  // Обновляем направление взгляда (камера может двигаться)
+  camera.getWorldDirection(viewDir);
 
   // Обновляем активные чанки вокруг тела
   updateActiveChunks(body.position);
