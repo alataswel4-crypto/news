@@ -17,9 +17,26 @@
     return Math.round(getSmoothHeightAt(x, z) / CUBE) * CUBE;
   }
 
+  // Определяет, находится ли в этой клетке белый кубик соли (привязано к сетке кубиков)
+  function isSaltAt(x, z) {
+    const gx = Math.round(x / CUBE);
+    const gz = Math.round(z / CUBE);
+    const wx = gx * CUBE;
+    const wz = gz * CUBE;
+
+    // Неравномерные природные залежи соли (без ровных линий и решёток)
+    const n =
+      Math.sin(wx * 0.13 + wz * 0.07) * 0.5 +
+      Math.cos(wx * 0.05 - wz * 0.17) * 0.5 +
+      Math.sin(wx * 0.31 - wz * 0.23) * 0.35;
+
+    return n > 0.85;
+  }
+
   Game.CUBE_SIZE = CUBE;
   Game.getSmoothHeightAt = getSmoothHeightAt;
   Game.getCubeTopAt = getCubeTopAt;
+  Game.isSaltAt = isSaltAt;
 
   // Физика игрока опирается на невидимые кубики 1/80 м.е.
   Game.setTerrainTopAt(function(x, z) {
