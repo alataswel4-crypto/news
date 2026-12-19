@@ -44,6 +44,35 @@
     color: #fff; font-size: 16px; cursor: pointer;
     user-select: none;
   }
+
+  #inventory {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    gap: 10px;
+  }
+  .slot {
+    width: 52px; height: 52px;
+    border-radius: 10px;
+    background: rgba(0,0,0,0.35);
+    border: 2px solid rgba(255,255,255,0.35);
+    box-sizing: border-box;
+    overflow: hidden;
+    position: relative;
+  }
+  .slot canvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    display: block;
+  }
+  .slot .cnt {
+    position: absolute; right: 4px; bottom: 2px;
+    font-size: 11px; font-weight: 600; color: #fff;
+    text-shadow: 0 1px 2px #000;
+    pointer-events: none;
+  }
 </style>
 </head>
 <body>
@@ -51,6 +80,12 @@
 <div id="ui">
   <div id="joystick-base"><div id="joystick-knob"></div></div>
   <button id="jump-btn">Прыжок</button>
+  <div id="inventory">
+    <div class="slot"><canvas width="52" height="52"></canvas><span class="cnt"></span></div>
+    <div class="slot"><canvas width="52" height="52"></canvas><span class="cnt"></span></div>
+    <div class="slot"><canvas width="52" height="52"></canvas><span class="cnt"></span></div>
+    <div class="slot"><canvas width="52" height="52"></canvas><span class="cnt"></span></div>
+  </div>
 </div>
 
 <script>
@@ -62,7 +97,7 @@ if (!window.Game) {
 
 function initInterface() {
   const Game = window.Game;
-  const { camera, renderer, addBody } = Game;
+  const { camera, renderer, scene, addBody } = Game;
 
   // ===== Тело игрока: спавн на (500, 500, 500) =====
   const body = {
@@ -143,11 +178,184 @@ function initInterface() {
   base.addEventListener('pointerup', endJoy);
   base.addEventListener('pointercancel', endJoy);
 
-  // ===== Обзор =====
+  // ===== Инвентарь: 4 ячейки =====
+  const slots = [];
+  for (let i = 0; i < 4; i++) slots.push({ earth: 0, salt: 0 });
+
+  const slotEls = document.querySelectorAll('#inventory .slot');
+  const slotCanvases = Array.from(slotEls).map(el => el.querySelector('canvas'));
+  const slotCounters = Array.from(slotEls).map(el => el.querySelector('.cnt'));
+
+  function drawSlots() {
+    for (let i = 0; i < 4; i++) {
+      const c = slotCanvases[i];
+      const ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      const total = slots[i].earth + slots[i].salt;
+      if (total > 0) {
+        const frac = slots[i].earth / total;
+        ctx.fillStyle = '#eef2f5'; // соль
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#8a5a2b'; // земля — слева
+        ctx.fillRect(0, 0, Math.round(w * frac), h);
+      }
+      slotCounters[i].textContent = total > 0 ? total : '';
+    }
+  }
+  drawSlots();
+
+  // Добавление в ячейку. Первое смешение даёт ровно 50/50,
+  // дальше кубики копятся с сохранением пропорции.
+  function addToSlot(slot, addE, addS) {
+    const curE = slot.earth, curS = slot.salt;
+    const newE = curE + addE, newS = curS + addS;
+    const firstMix = (curE > 0 && addS > 0) || (curS > 0 && addE > 0);
+    if (firstMix && !(curE > 0 && curS > 0)) {
+      const total = newE + newS;
+      const e = Math.floor(total / 2);
+      slot.earth = e;
+      slot.salt = total - e;
+    } else {
+      slot.earth = newE;
+      slot.salt = newS;
+    }
+  }
+
+  // Партия кубиков одного тапа падает в одну ячейку:
+  // чистая — к своему веществу или в пустую;
+  // смешанная (соль + земля) — в одну ячейку с перемешиванием.
+  function depositBatch(earthN, saltN) {
+    const hasE = earthN > 0, hasS = saltN > 0;
+    let slot;
+    if (hasE !== hasS) {
+      const t = hasE ? 'earth' : 'salt';
+      const other = hasE ? 'salt' : 'earth';
+      slot = slots.find(s => s[t] > 0 && s[other] === 0)
+          || slots.find(s => s.earth + s.salt === 0)
+          || slots[0];
+    } else {
+      slot = slots.find(s => s.earth + s.salt > 0)
+          || slots.find(s => s.earth + s.salt === 0)
+          || slots[0];
+    }
+    addToSlot(slot, earthN, saltN);
+    drawSlots();
+  }
+
+  // ===== Добыча =====
+  const MINE_MIN = 60, MINE_MAX = 90;
+  const CUBE_SIZE = 0.3;
+  const SCATTER_R = 2.5;
+  const PICKUP_CAP = 240;
+  const PICKUP_LIFE = 2.5;
+
+  const cubeGeo = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
+  const earthMat = new THREE.MeshBasicMaterial({ color: 0x8a5a2b });
+  const saltMat  = new THREE.MeshBasicMaterial({ color: 0xf2f6fa });
+  const pickups = [];
+
+  function mineAt(clientX, clientY) {
+    const ndcX = (clientX / innerWidth) * 2 - 1;
+    const ndcY = -(clientY / innerHeight) * 2 + 1;
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
+
+    // Ищем точку пола: сначала лучом по мешам, затем шагами по terrainTopAt
+    let hit = null;
+    const meshes = [];
+    scene.traverse(o => { if (o.isMesh && !o.userData.pickup) meshes.push(o); });
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (hits.length > 0) hit = hits[0].point;
+    if (!hit) {
+      const o = raycaster.ray.origin, d = raycaster.ray.direction;
+      for (let t = 1; t <= 600; t += 1) {
+        const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+        const top = Game.getTerrainTopAt(x, z);
+        if (y <= top) { hit = new THREE.Vector3(x, top, z); break; }
+      }
+    }
+    if (!hit) return; // луч ушёл в небо — добывать нечего
+
+    const n = MINE_MIN + Math.floor(Math.random() * (MINE_MAX - MINE_MIN + 1));
+    let earthN = 0, saltN = 0;
+
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * SCATTER_R;
+      const x = hit.x + Math.cos(a) * r;
+      const z = hit.z + Math.sin(a) * r;
+      const top = Game.getTerrainTopAt(x, z);
+      const type = Game.getGroundTypeAt(x, z) === 'salt' ? 'salt' : 'earth';
+      if (type === 'salt') saltN++; else earthN++;
+
+      const mesh = new THREE.Mesh(cubeGeo, type === 'salt' ? saltMat : earthMat);
+      mesh.userData.pickup = {
+        pos: new THREE.Vector3(x, top + CUBE_SIZE / 2 + 0.2 + Math.random() * 1.5, z),
+        vel: new THREE.Vector3((Math.random() - 0.5) * 3, 2 + Math.random() * 3, (Math.random() - 0.5) * 3),
+        age: 0,
+        sucked: false
+      };
+      mesh.position.copy(mesh.userData.pickup.pos);
+      scene.add(mesh);
+      pickups.push(mesh);
+    }
+
+    // Защита от спама тапами: лишние старые кубики убираем
+    while (pickups.length > PICKUP_CAP) {
+      scene.remove(pickups.shift());
+    }
+
+    depositBatch(earthN, saltN);
+  }
+
+  function updatePickups(dt) {
+    for (let i = pickups.length - 1; i >= 0; i--) {
+      const m = pickups[i];
+      const p = m.userData.pickup;
+      p.age += dt;
+
+      if (!p.sucked) {
+        // Разлёт и падение на поверхность
+        p.vel.y -= Game.G * dt;
+        p.pos.addScaledVector(p.vel, dt);
+        const top = Game.getTerrainTopAt(p.pos.x, p.pos.z) + CUBE_SIZE / 2;
+        if (p.pos.y < top) {
+          p.pos.y = top;
+          p.vel.y = Math.abs(p.vel.y) * 0.3;
+          p.vel.x *= 0.7;
+          p.vel.z *= 0.7;
+        }
+        if (p.age > 0.5) p.sucked = true;
+      } else {
+        // Всасывание к игроку
+        const dx = camera.position.x - p.pos.x;
+        const dy = camera.position.y - p.pos.y;
+        const dz = camera.position.z - p.pos.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (dist < 1) { scene.remove(m); pickups.splice(i, 1); continue; }
+        const step = Math.min(14 * dt, dist);
+        p.pos.x += dx / dist * step;
+        p.pos.y += dy / dist * step;
+        p.pos.z += dz / dist * step;
+        m.rotation.y += dt * 8;
+      }
+
+      m.position.copy(p.pos);
+
+      if (p.age > PICKUP_LIFE) {
+        scene.remove(m);
+        pickups.splice(i, 1);
+      }
+    }
+  }
+
+  // ===== Обзор + тап по полу (добыча) =====
   const MC_SENS = 0.15;
   let yaw = 0, pitch = 0;
   let lookPointerId = null;
   let lookLast = { x: 0, y: 0 };
+  let tapStart = null;
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.pointerId === joyPointerId || e.pointerId === jumpPointerId) return;
@@ -155,6 +363,7 @@ function initInterface() {
     lookPointerId = e.pointerId;
     lookLast.x = e.clientX;
     lookLast.y = e.clientY;
+    tapStart = { x: e.clientX, y: e.clientY, t: performance.now() };
     renderer.domElement.setPointerCapture(e.pointerId);
   });
   renderer.domElement.addEventListener('pointermove', (e) => {
@@ -168,7 +377,15 @@ function initInterface() {
     pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, pitch));
   });
   function endLook(e) {
-    if (e.pointerId === lookPointerId) lookPointerId = null;
+    if (e.pointerId !== lookPointerId) return;
+    // Короткий тап без движения — добыча
+    if (tapStart &&
+        performance.now() - tapStart.t < 400 &&
+        Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) < 12) {
+      mineAt(e.clientX, e.clientY);
+    }
+    tapStart = null;
+    lookPointerId = null;
   }
   renderer.domElement.addEventListener('pointerup', endLook);
   renderer.domElement.addEventListener('pointercancel', endLook);
@@ -231,6 +448,9 @@ function initInterface() {
       camera.position.y + dirY,
       camera.position.z + dirZ
     );
+
+    // Кубики добычи
+    updatePickups(dt);
   };
 }
 </script>
