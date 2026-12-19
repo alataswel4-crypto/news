@@ -4,12 +4,13 @@
   if (!Game) { console.warn('otisovka: Game not ready'); return; }
   const scene = Game.scene;
 
+  const CUBE = 1 / 80; // Только один размер: строго 1/80 м.е.
   const MAX_INSTANCES = 260000;
 
-  // Небо и мягкий туман на горизонте (95–175 м.е.)
+  // Небо и туман, который мягко прячет дальний край мелких кубиков
   const SKY_COLOR = 0x87CEEB;
   scene.background = new THREE.Color(SKY_COLOR);
-  scene.fog = new THREE.Fog(SKY_COLOR, 95, 175);
+  scene.fog = new THREE.Fog(SKY_COLOR, 4.5, 8.2);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.65));
   const sun = new THREE.DirectionalLight(0xffffff, 0.95);
@@ -22,15 +23,16 @@
   );
   scene.add(playerMesh);
 
-  const unitCube = new THREE.BoxGeometry(1, 1, 1);
+  // Геометрия строго 1/80 × 1/80 × 1/80 м.е.
+  const cubeGeo = new THREE.BoxGeometry(CUBE, CUBE, CUBE);
 
   const earthMesh = new THREE.InstancedMesh(
-    unitCube,
+    cubeGeo,
     new THREE.MeshLambertMaterial({ color: 0x8B4513 }),
     MAX_INSTANCES
   );
   const saltMesh = new THREE.InstancedMesh(
-    unitCube,
+    cubeGeo,
     new THREE.MeshLambertMaterial({ color: 0xffffff }),
     MAX_INSTANCES
   );
@@ -44,24 +46,21 @@
   scene.add(saltMesh);
 
   const dummy = new THREE.Object3D();
+  dummy.scale.set(1, 1, 1); // Никакого изменения размера — только кубики 1/80
   let lastVersion = -1;
 
   function rebuild() {
     const cells = Game.getTerrainCells();
     let eIdx = 0;
     let sIdx = 0;
+    const half = CUBE * 0.5;
 
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i];
-      const s = c.size;
-      const half = s * 0.5;
 
-      // Ставим 2 кубика в глубину для заполнения перепадов на склонах
-      const layers = 2;
-
-      for (let layer = 0; layer < layers; layer++) {
-        dummy.position.set(c.x + half, c.topY - half - layer * s, c.z + half);
-        dummy.scale.set(s, s, s);
+      // 2 кубика в глубину (верхний + 1 под ним), чтобы не было щелей на ступеньках
+      for (let layer = 0; layer < 2; layer++) {
+        dummy.position.set(c.x + half, c.topY - half - layer * CUBE, c.z + half);
         dummy.updateMatrix();
 
         if (c.isSalt) {
