@@ -55,7 +55,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
-// ===== Оригинальная оболочка =====
+// ===== Сцена =====
 const scene = new THREE.Scene();
 
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 1000);
@@ -70,8 +70,13 @@ document.body.appendChild(renderer.domElement);
 const G = 9.80665;
 const bodies = [];
 
+// ===== СПАВН НА 500 м.е. =====
+const SPAWN_X = 500;
+const SPAWN_Y = 10;
+const SPAWN_Z = 500;
+
 const body = {
-  position: { x: 0, y: 10, z: 0 },
+  position: { x: SPAWN_X, y: SPAWN_Y, z: SPAWN_Z },
   velocity: 0
 };
 bodies.push(body);
@@ -79,10 +84,9 @@ bodies.push(body);
 // ===== UI-логика =====
 const player = { onGround: false };
 
-// Прыжок: подбрасываем тело вверх
 function doJump() {
   if (body.position.y <= 0.001) {
-    body.velocity = -6; // начальная скорость вверх (минус — вверх)
+    body.velocity = -6;
   }
 }
 
@@ -150,7 +154,7 @@ function endJoy(e) {
 base.addEventListener('pointerup', endJoy);
 base.addEventListener('pointercancel', endJoy);
 
-// --- Обзор (камера вокруг тела) ---
+// --- Обзор ---
 const MC_SENS = 0.15;
 let yaw = 0;
 let pitch = 0;
@@ -191,7 +195,7 @@ addEventListener('keyup', (e) => { keys[e.code] = false; });
 
 const RUN_SPEED = 6;
 
-// ===== Главный цикл: физика + управление + камера =====
+// ===== Главный цикл =====
 let last = performance.now();
 
 function animate(now) {
@@ -200,7 +204,6 @@ function animate(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
 
-  // --- Джойстик: сглаживание ручки ---
   knobPos.x += (joyTarget.x - knobPos.x) * Math.min(1, dt * 12);
   knobPos.y += (joyTarget.y - knobPos.y) * Math.min(1, dt * 12);
   knob.style.transform = `translate(calc(-50% + ${knobPos.x}px), calc(-50% + ${knobPos.y}px))`;
@@ -231,7 +234,6 @@ function animate(now) {
   body.position.x += (forwardX * -inZ + rightX * inX) * RUN_SPEED * inLen * dt;
   body.position.z += (forwardZ * -inZ + rightZ * inX) * RUN_SPEED * inLen * dt;
 
-  // --- Физика из оболочки ---
   for (const b of bodies) {
     b.velocity += G * dt;
     b.position.y -= b.velocity * dt;
@@ -242,7 +244,7 @@ function animate(now) {
     }
   }
 
-  // --- Камера от третьего лица (как в оболочке) ---
+  // Камера от третьего лица — считается от body.position, так что автоматически на 500
   const dist = 10;
   const camX = body.position.x - Math.sin(yaw) * Math.cos(pitch) * dist;
   const camY = body.position.y + 2 + Math.sin(pitch) * dist;
