@@ -300,14 +300,19 @@ function initInterface() {
       scene.add(mesh);
       pickups.push(mesh);
     }
-
     // Защита от спама тапами: лишние старые кубики убираем
     while (pickups.length > PICKUP_CAP) {
       scene.remove(pickups.shift());
     }
 
+    // Делаем физическую и визуальную ямку на земле (1 кубик 1/80 м.е. = 0.0125 в глубину)
+    if (typeof Game.digAt === 'function') {
+      Game.digAt(hit.point.x, hit.point.z, 1.5, n * (1 / 80) / 16);
+    }
+
     depositBatch(earthN, saltN);
   }
+  
 
   function updatePickups(dt) {
     for (let i = pickups.length - 1; i >= 0; i--) {
