@@ -4,12 +4,12 @@
   if (!Game) { console.warn('otisovka: Game not ready'); return; }
   const scene = Game.scene;
 
-  // Небо и плавный туман на горизонте
+  // Небо и туман на горизонте
   const SKY_COLOR = 0x87CEEB;
   scene.background = new THREE.Color(SKY_COLOR);
   scene.fog = new THREE.Fog(SKY_COLOR, 70, 135);
 
-  // Мягкое солнечное освещение
+  // Освещение
   scene.add(new THREE.HemisphereLight(0xddeeff, 0x5c3a21, 0.75));
   const sun = new THREE.DirectionalLight(0xfff5e4, 0.9);
   sun.position.set(1, 2.2, 1.3);
@@ -23,25 +23,22 @@
   playerMesh.visible = false;
   scene.add(playerMesh);
 
-  // ===== Процедурная текстура коричневой ткани с солью (привязана к мировым координатам) =====
-  const TEX_SIZE = 512;
+  // ===== Текстура только для коричневой ткани (без нарисованных белых точек) =====
+  const TEX_SIZE = 256;
   const texCanvas = document.createElement('canvas');
   texCanvas.width = TEX_SIZE;
   texCanvas.height = TEX_SIZE;
   const ctx = texCanvas.getContext('2d');
 
-  // Базовый коричневый цвет земли
   ctx.fillStyle = '#75411c';
   ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
-  // Детерминированный генератор для текстуры
   function hash(n) {
     let s = (n * 73856093) >>> 0;
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   }
 
-  // Мелкая зернистость почвы (имитация микрокубиков под тканью)
   for (let y = 0; y < TEX_SIZE; y += 2) {
     for (let x = 0; x < TEX_SIZE; x += 2) {
       const r = hash(x * 131 + y * 977);
@@ -55,42 +52,42 @@
     }
   }
 
-  // Естественные хаотичные россыпи соли (мелкие кристаллы вместо повторяющихся кругов)
-  for (let i = 0; i < 260; i++) {
-    const sx = Math.floor(hash(i * 97 + 13) * TEX_SIZE);
-    const sy = Math.floor(hash(i * 193 + 29) * TEX_SIZE);
-    const w = 1 + Math.floor(hash(i * 53 + 7) * 3);
-    const h = 1 + Math.floor(hash(i * 71 + 19) * 3);
-    ctx.fillStyle = 'rgba(245, 247, 250, 0.78)';
-    ctx.fillRect(sx, sy, w, h);
-  }
+  const earthTex = new THREE.CanvasTexture(texCanvas);
+  earthTex.wrapS = THREE.RepeatWrapping;
+  earthTex.wrapT = THREE.RepeatWrapping;
 
-  const groundTex = new THREE.CanvasTexture(texCanvas);
-  groundTex.wrapS = THREE.RepeatWrapping;
-  groundTex.wrapT = THREE.RepeatWrapping;
-  groundTex.anisotropy = 4;
-
-  // ===== Равномерная сетка ткани с жёсткой привязкой к мировым координатам =====
+  // ===== Сетка мира (280×280 м.е.) =====
   const STEP = 1.0;
   const SEGMENTS = 280;
   const HALF_SEG = SEGMENTS / 2;
   const SIZE = SEGMENTS * STEP;
 
-  const clothGeo = new THREE.PlaneGeometry(SIZE, SIZE, SEGMENTS, SEGMENTS);
-  clothGeo.rotateX(-Math.PI / 2);
+  // 1. Коричневая ткань (лежит на всех кубиках)
+  const earthGeo = new THREE.PlaneGeometry(SIZE, SIZE, SEGMENTS, SEGMENTS);
+  earthGeo.rotateX(-Math.PI / 2);
+  const earthPos = earthGeo.attributes.position;
+  const earthUv = earthGeo.attributes.uv;
 
-  const posAttr = clothGeo.attributes.position;
-  const uvAttr = clothGeo.attributes.uv;
+  const earthMesh = new THREE.Mesh(
+    earthGeo,
+    new THREE.MeshLambertMaterial({ map: earthTex })
+  );
+  earthMesh.frustumCulled = false;
+  scene.add(earthMesh);
 
-  const clothMat = new THREE.MeshLambertMaterial({
-    map: groundTex
-  });
+  // 2. Белое полотно (поднимается над поверхностью строго там, где есть белые кубики соли)
+  const saltGeo = new THREE.PlaneGeometry(SIZE, SIZE, SEGMENTS, SEGMENTS);
+  saltGeo.rotateX(-Math.PI / 2);
+  const saltPos = saltGeo.attributes.position;
 
-  const clothMesh = new THREE.Mesh(clothGeo, clothMat);
-  clothMesh.frustumCulled = false;
-  scene.add(clothMesh);
+  const saltMesh = new THREE.Mesh(
+    saltGeo,
+    new THREE.MeshLambertMaterial({ color: 0xf7f9fc })
+  );
+  saltMesh.frustumCulled = false;
+  scene.add(saltMesh);
 
-  function updateCloth(snapX, snapZ) {
+  function updateTerrain(snapX, snapZ) {
     let vIdx = 0;
 
     for (let iz = 0; iz <= SEGMENTS; iz++) {
@@ -99,18 +96,26 @@
         const wx = snapX + (ix - HALF_SEG) * STEP;
 
         const wy = Game.getSmoothHeightAt(wx, wz);
-        posAttr.setXYZ(vIdx, wx, wy, wz);
 
-        // Текстура привязана к мировым координатам (1 повтор текстуры = 48 м.е.)
-        uvAttr.setXY(vIdx, wx / 48, wz / 48);
+        // Коричневая ткань
+        earthPos.setXYZ(vIdx, wx, wy, wz);
+        earthUv.setXY(vIdx, wx / 16, wz / 16);
+
+        // Белое полотно: если в точке есть белый кубик соли — лежит на +0.02 м.е. поверх него,
+        // если соли нет — уходит на -0.35 м.е. под землю
+        const hasSalt = Game.isSaltAt(wx, wz);
+        saltPos.setXYZ(vIdx, wx, hasSalt ? wy + 0.02 : wy - 0.35, wz);
 
         vIdx++;
       }
     }
 
-    posAttr.needsUpdate = true;
-    uvAttr.needsUpdate = true;
-    clothGeo.computeVertexNormals();
+    earthPos.needsUpdate = true;
+    earthUv.needsUpdate = true;
+    earthGeo.computeVertexNormals();
+
+    saltPos.needsUpdate = true;
+    saltGeo.computeVertexNormals();
   }
 
   const origFrame = window.onGameFrame;
@@ -130,7 +135,7 @@
     if (gx !== lastGridX || gz !== lastGridZ) {
       lastGridX = gx;
       lastGridZ = gz;
-      updateCloth(gx, gz);
+      updateTerrain(gx, gz);
     }
   };
 })();
