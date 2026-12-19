@@ -3,94 +3,128 @@
   const Game = window.Game;
   if (!Game) { console.warn('zemlasol: Game not ready'); return; }
 
-  const CUBE_SIZE = 1 / 80;
-  const TERRAIN_TOP = 400;
-  const SALT_CHANCE = 0.02;
-  const GROUND_CHANCE = 0.90;
-  const VOID_CHANCE = 0.08;
+  const CHUNK_SIZE = 100;
+  const VIEW_RADIUS = 3;              // 1 п.з. = 3 чанка
+  const CELLS_PER_CHUNK = 3000;       // клеток на чанк (из 100×100)
 
-  const heightmap = new Map();
-  Game.terrainCells = []; // <--- добавлено для отрисовки
+  const CELLS = new Map();            // "cx,cz" → [{x, z, topY, isSalt}, ...]
+  const heightmap = new Map();        // "x,z" → topY (для коллизии)
+  let version = 0;
 
-  function hkey(x, z) { return Math.floor(x) + "," + Math.floor(z); }
-  function setHeight(x, z, topY) {
-    const k = hkey(x, z);
-    const cur = heightmap.get(k);
-    if (cur === undefined || topY > cur) heightmap.set(k, topY);
+  // ===== Детерминированный RNG по координатам чанка =====
+  function makeRng(seed) {
+    let s = seed >>> 0;
+    return function() {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
   }
-  function getHeight(x, z) { return heightmap.get(hkey(x, z)) || 0; }
 
-  Game.setTerrainTopAt(getHeight);
-  Game.getTerrainCells = function() { return Game.terrainCells; };
-
-  function generateShape() {
-    const size = Math.floor(Math.random() * 7) + 1;
-    const shape = [[0, 0, 0]];
-    const dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
-    while (shape.length < size) {
-      const base = shape[Math.floor(Math.random() * shape.length)];
-      const d = dirs[Math.floor(Math.random() * dirs.length)];
-      const c = [base[0]+d[0], base[1]+d[1], base[2]+d[2]];
-      if (!shape.some(p => p[0]===c[0] && p[1]===c[1] && p[2]===c[2])) shape.push(c);
+  // ===== Генерация чанка =====
+  function generateChunk(cx, cz) {
+    const rng = makeRng((cx * 73856093) ^ (cz * 19349663));
+    const cells = [];
+    for (let i = 0; i < CELLS_PER_CHUNK; i++) {
+      const lx = Math.floor(rng() * CHUNK_SIZE);
+      const lz = Math.floor(rng() * CHUNK_SIZE);
+      const wx = cx * CHUNK_SIZE + lx;
+      const wz = cz * CHUNK_SIZE + lz;
+      const r = rng();
+      let topY, isSalt;
+      if (r < 0.08) {
+        topY = 0; isSalt = false;              // 8% — пустота
+      } else {
+        topY = 400 + rng() * 3;                // 400…403
+        isSalt = rng() < 0.02;                 // 2% — соль
+      }
+      cells.push({ x: wx, z: wz, topY, isSalt });
+      heightmap.set(wx + "," + wz, topY);
     }
-    return shape;
+    CELLS.set(cx + "," + cz, cells);
+    version++;
   }
 
-  function generateArea(playerPos) {
-    const AREA = 20;
-    const px = Math.floor(playerPos.x);
-    const pz = Math.floor(playerPos.z);
-    let terrainCells = 0, voidCells = 0;
+  // ===== Удаление чанка =====
+  function removeChunk(cx, cz) {
+    const key = cx + "," + cz;
+    const cells = CELLS.get(key);
+    if (!cells) return;
+    for (const c of cells) heightmap.delete(c.x + "," + c.z);
+    CELLS.delete(key);
+    version++;
+  }
 
-    for (let dx = -AREA/2; dx < AREA/2; dx++) {
-      for (let dz = -AREA/2; dz < AREA/2; dz++) {
-        const cellX = px + dx;
-        const cellZ = pz + dz;
-        const k = cellX + "," + cellZ;
-        const r = Math.random();
+  // ===== Синхронизация чанков с полем зрения =====
+  function update(playerPos, viewDir) {
+    const cx0 = Math.floor(playerPos.x / CHUNK_SIZE);
+    const cz0 = Math.floor(playerPos.z / CHUNK_SIZE);
+    const needed = new Set();
 
-        if (r < VOID_CHANCE) {
-          heightmap.set(k, 0);
-          voidCells++;
-          continue;
+    // горизонтальная проекция взгляда
+    const vx = viewDir.x, vz = viewDir.z;
+    const vlen = Math.hypot(vx, vz);
+    const hasHoriz = vlen > 0.01;
+    const nvx = hasHoriz ? vx / vlen : 0;
+    const nvz = hasHoriz ? vz / vlen : 0;
+
+    for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
+      for (let dz = -VIEW_RADIUS; dz <= VIEW_RADIUS; dz++) {
+        const cx = cx0 + dx;
+        const cz = cz0 + dz;
+        const key = cx + "," + cz;
+
+        // отсечение по взгляду (горизонтально): чанк сзади — пропускаем
+        if (hasHoriz) {
+          const centerX = (cx + 0.5) * CHUNK_SIZE;
+          const centerZ = (cz + 0.5) * CHUNK_SIZE;
+          const dot = (centerX - playerPos.x) * nvx + (centerZ - playerPos.z) * nvz;
+          if (dot < 0) continue;
         }
 
-        const topY = TERRAIN_TOP + Math.random() * 3;
-        const isSalt = r < VOID_CHANCE + SALT_CHANCE;
-
-        heightmap.set(k, topY);
-        terrainCells++;
-
-        // <--- добавлено: отдаём клетку наружу для отрисовки
-        Game.terrainCells.push({
-          cx: cellX, cz: cellZ,
-          topY: topY, isSalt: isSalt
-        });
-
-        const shape = generateShape();
-        void shape;
+        needed.add(key);
+        if (!CELLS.has(key)) generateChunk(cx, cz);
       }
     }
 
-    const pk = px + "," + pz;
-    if (!heightmap.get(pk)) {
-      heightmap.set(pk, TERRAIN_TOP);
-      voidCells = Math.max(0, voidCells - 1);
-      terrainCells++;
-      Game.terrainCells.push({
-        cx: px, cz: pz,
-        topY: TERRAIN_TOP, isSalt: false
-      });
+    // удаляем чанки, которые больше не нужны
+    for (const key of Array.from(CELLS.keys())) {
+      if (!needed.has(key)) {
+        const parts = key.split(",");
+        removeChunk(Number(parts[0]), Number(parts[1]));
+      }
     }
-
-    console.log('zemlasol: terrain=' + terrainCells + ', void=' + voidCells);
   }
 
-  function waitForPlayer() {
-    const player = Game.bodies.find(b => !b.isStatic);
-    if (player) generateArea(player.position);
-    else setTimeout(waitForPlayer, 100);
+  // ===== API для otisovka =====
+  function getAllCells() {
+    const out = [];
+    for (const cells of CELLS.values()) {
+      for (const c of cells) {
+        if (c.topY > 0) out.push(c);
+      }
+    }
+    return out;
   }
-  setTimeout(waitForPlayer, 300);
+
+  Game.getTerrainCells = getAllCells;
+  Game.getTerrainVersion = function() { return version; };
+
+  // ===== Коллизия =====
+  Game.setTerrainTopAt(function(x, z) {
+    const v = heightmap.get(Math.floor(x) + "," + Math.floor(z));
+    return v === undefined ? 400 : v;
+  });
+
+  // ===== Хук оболочки =====
+  const origFrame = window.onGameFrame;
+  window.onGameFrame = function(dt) {
+    if (origFrame) origFrame(dt);
+    if (Game.bodies.length === 0) return;
+
+    const player = Game.bodies[0];
+    const v = new THREE.Vector3();
+    Game.camera.getWorldDirection(v);
+    update(player.position, v);
+  };
 })();
 </script>
