@@ -3,22 +3,18 @@
   const Game = window.Game;
   if (!Game) { console.warn('zemlasol: Game not ready'); return; }
 
-  const CUBE = 1 / 80;              // Размер 1 кубика = 0.0125 м.е.
-  const CHUNK_SIZE = 100;           // 100 м.е.
-  const AREA_RADIUS = 1.5;          // Радиус генерации вокруг игрока в м.е. (1.5 м.е. = 120 кубиков в каждую сторону)
-  const STEP = CUBE;
+  const CUBE = 1 / 80; // Базовый кубик = 0.0125 м.е.
 
-  const CELLS = new Map();
-  const heightmap = new Map();
+  // 3 кольца детализации: [шаг_в_кубиках, внешний_радиус_в_м.е.]
+  const RINGS = [
+    { step: 1,  maxR: 1.5  }, // 1/80 м.е. рядом с игроком
+    { step: 8,  maxR: 6.0  }, // 8/80 м.е. на средней дистанции
+    { step: 40, maxR: 25.0 }  // 40/80 м.е. на горизонте (видимость 50×50 м.е.)
+  ];
+
+  let visibleCells = [];
+  const nearHeightmap = new Map();
   let version = 0;
-
-  function snap(v) {
-    return Math.round(v / CUBE) * CUBE;
-  }
-
-  function keyOf(gx, gz) {
-    return gx + "," + gz;
-  }
 
   function makeRng(gx, gz) {
     let s = ((gx * 73856093) ^ (gz * 19349663)) >>> 0;
@@ -26,73 +22,82 @@
     return s / 4294967296;
   }
 
-  function update(playerPos) {
+  function sampleCell(gx, gz, step) {
+    // Для крупных дальних блоков берём координату центра блока
+    const sx = gx + Math.floor(step / 2);
+    const sz = gz + Math.floor(step / 2);
+    const r = makeRng(sx, sz);
+
+    // Вдали убираем мелкие дыры, чтобы горизонт не просвечивал
+    if (step === 1 && r < 0.05) {
+      return { topY: 0, isSalt: false };
+    }
+
+    const extraCubes = Math.floor(((r * 100) % 1) * 5);
+    return {
+      topY: 400 + extraCubes * CUBE,
+      isSalt: ((r * 1000) % 1) < 0.03
+    };
+  }
+
+  function rebuildGrid(playerPos) {
+    const out = [];
+    nearHeightmap.clear();
+
     const pGx = Math.round(playerPos.x / CUBE);
     const pGz = Math.round(playerPos.z / CUBE);
-    const radCubes = Math.round(AREA_RADIUS / CUBE);
 
-    let changed = false;
-    const needed = new Set();
+    let prevMaxCubes = 0;
 
-    for (let dx = -radCubes; dx <= radCubes; dx++) {
-      for (let dz = -radCubes; dz <= radCubes; dz++) {
-        const gx = pGx + dx;
-        const gz = pGz + dz;
-        const k = keyOf(gx, gz);
-        needed.add(k);
+    for (let rIdx = 0; rIdx < RINGS.length; rIdx++) {
+      const { step, maxR } = RINGS[rIdx];
+      const maxCubes = Math.round(maxR / CUBE);
 
-        if (!CELLS.has(k)) {
-          const r = makeRng(gx, gz);
-          let topY, isSalt;
+      // Привязываем центр кольца к сетке текущего шага, чтобы блоки не «дрожали» при ходьбе
+      const baseGx = Math.floor(pGx / step) * step;
+      const baseGz = Math.floor(pGz / step) * step;
 
-          if (r < 0.05) {
-            topY = 0; // 5% пустота
-            isSalt = false;
-          } else {
-            // Высота 400 м.е. + от 0 до 4 кубиков (шаг ровно 1/80 м.е.)
-            const extraCubes = Math.floor(((r * 100) % 1) * 5);
-            topY = 400 + extraCubes * CUBE;
-            isSalt = ((r * 1000) % 1) < 0.03; // 3% соль
+      for (let dx = -maxCubes; dx <= maxCubes; dx += step) {
+        for (let dz = -maxCubes; dz <= maxCubes; dz += step) {
+          // Пропускаем внутренний квадрат, который уже заполнен более мелкими кубиками
+          if (prevMaxCubes > 0 && Math.abs(dx) < prevMaxCubes && Math.abs(dz) < prevMaxCubes) {
+            continue;
           }
 
-          CELLS.set(k, {
-            x: gx * CUBE,
-            z: gz * CUBE,
-            topY: topY,
-            isSalt: isSalt
-          });
-          heightmap.set(k, topY);
-          changed = true;
+          const gx = baseGx + dx;
+          const gz = baseGz + dz;
+          const data = sampleCell(gx, gz, step);
+
+          if (step === 1) {
+            nearHeightmap.set(gx + "," + gz, data.topY);
+          }
+
+          if (data.topY > 0) {
+            out.push({
+              x: gx * CUBE,
+              z: gz * CUBE,
+              topY: data.topY,
+              isSalt: data.isSalt,
+              size: step * CUBE // Размер стороны этого куба в м.е.
+            });
+          }
         }
       }
+      prevMaxCubes = maxCubes;
     }
 
-    for (const k of CELLS.keys()) {
-      if (!needed.has(k)) {
-        CELLS.delete(k);
-        heightmap.delete(k);
-        changed = true;
-      }
-    }
-
-    if (changed) version++;
+    visibleCells = out;
+    version++;
   }
 
   Game.CUBE_SIZE = CUBE;
-  Game.getTerrainCells = function() {
-    const out = [];
-    for (const c of CELLS.values()) {
-      if (c.topY > 0) out.push(c);
-    }
-    return out;
-  };
+  Game.getTerrainCells = function() { return visibleCells; };
   Game.getTerrainVersion = function() { return version; };
 
-  // Коллизия с точностью до кубика 1/80 м.е.
   Game.setTerrainTopAt(function(x, z) {
     const gx = Math.round(x / CUBE);
     const gz = Math.round(z / CUBE);
-    const v = heightmap.get(keyOf(gx, gz));
+    const v = nearHeightmap.get(gx + "," + gz);
     return v === undefined ? 400 : v;
   });
 
@@ -107,11 +112,10 @@
     const gx = Math.round(p.x / CUBE);
     const gz = Math.round(p.z / CUBE);
 
-    // Обновляем мир только когда игрок сдвинулся хотя бы на 1 кубик
     if (gx !== lastGx || gz !== lastGz) {
       lastGx = gx;
       lastGz = gz;
-      update(p);
+      rebuildGrid(p);
     }
   };
 })();
