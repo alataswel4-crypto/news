@@ -3,26 +3,23 @@
   const Game = window.Game;
   if (!Game) { console.warn('zemlasol: Game not ready'); return; }
 
-  const CUBE = 1 / 80;       // 1 кубик = строго 1/80 м.е. (0.0125 м.е.)
-  const NEAR_R = 1.6;        // Радиус вокруг игрока со всех сторон (чтобы под ногами и сбоку всегда была земля)
-  const FORWARD_R = 7.5;     // Дальность мелких кубиков по направлению взгляда (600 кубиков вперёд)
+  const CUBE = 1 / 80; // 1 невидимый кубик = 1/80 м.е. (0.0125 м.е.)
 
-  let visibleCells = [];
-  let version = 0;
-
+  // Детерминированный шум для мелких неровностей кубиков
   function hash2D(ix, iz) {
     let s = ((ix * 73856093) ^ (iz * 19349663)) >>> 0;
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   }
 
-  function getSurfaceHeight(x, z) {
-    // Плавные холмы
+  // Высота невидимых кубиков в любой точке (x, z)
+  function getCubeTopAt(x, z) {
+    // Плавные округлые холмы
     const hills =
-      Math.sin(x * 0.18) * Math.cos(z * 0.18) * 1.4 +
-      Math.sin(x * 0.45 + z * 0.35) * 0.35;
+      Math.sin(x * 0.04) * Math.cos(z * 0.04) * 12 +
+      Math.sin(x * 0.11 + z * 0.09) * 3.5;
 
-    // Мелкий рельеф 1–2 кубика 1/80 м.е.
+    // Микрорельеф по сетке 1/80 м.е. (1–2 кубика)
     const gx = Math.round(x / CUBE);
     const gz = Math.round(z / CUBE);
     const micro = Math.floor(hash2D(gx, gz) * 2) * CUBE;
@@ -30,87 +27,22 @@
     return Math.round((400 + hills + micro) / CUBE) * CUBE;
   }
 
-  function rebuildGrid(playerPos, viewDir) {
-    const out = [];
-    const pGx = Math.round(playerPos.x / CUBE);
-    const pGz = Math.round(playerPos.z / CUBE);
-
-    // Горизонтальное направление взгляда
-    const vlen = Math.hypot(viewDir.x, viewDir.z);
-    const dirX = vlen > 0.01 ? viewDir.x / vlen : 0;
-    const dirZ = vlen > 0.01 ? viewDir.z / vlen : -1;
-
-    // Смещаем центр области рендера вперёд по взгляду игрока
-    const centerGx = Math.round(pGx + (dirX * (FORWARD_R - NEAR_R) * 0.65) / CUBE);
-    const centerGz = Math.round(pGz + (dirZ * (FORWARD_R - NEAR_R) * 0.65) / CUBE);
-    const radCubes = Math.round(((FORWARD_R + NEAR_R) * 0.55) / CUBE);
-    const radSq = radCubes * radCubes;
-
-    for (let dx = -radCubes; dx <= radCubes; dx++) {
-      for (let dz = -radCubes; dz <= radCubes; dz++) {
-        // Круглая область без углов
-        if (dx * dx + dz * dz > radSq) continue;
-
-        const gx = centerGx + dx;
-        const gz = centerGz + dz;
-        const wx = gx * CUBE;
-        const wz = gz * CUBE;
-
-        const topY = getSurfaceHeight(wx, wz);
-
-        // Соль
-        const saltNoise = Math.sin(wx * 1.5) * Math.cos(wz * 1.5) + hash2D(gx, gz) * 0.45;
-        const isSalt = saltNoise > 1.25;
-
-        out.push({
-          x: wx,
-          z: wz,
-          topY: topY,
-          isSalt: isSalt
-        });
-      }
-    }
-
-    visibleCells = out;
-    version++;
+  // Проверка, есть ли соль в этой точке (0..1 для плавного смешивания цветов на ткани)
+  function getSaltFactorAt(x, z) {
+    const gx = Math.round(x / CUBE);
+    const gz = Math.round(z / CUBE);
+    const noise = Math.sin(x * 0.25) * Math.cos(z * 0.25) + hash2D(gx, gz) * 0.35;
+    if (noise <= 1.05) return 0;
+    return Math.min(1, (noise - 1.05) * 4);
   }
 
   Game.CUBE_SIZE = CUBE;
-  Game.getTerrainCells = function() { return visibleCells; };
-  Game.getTerrainVersion = function() { return version; };
+  Game.getCubeTopAt = getCubeTopAt;
+  Game.getSaltFactorAt = getSaltFactorAt;
 
+  // Физика игрока опирается на невидимые кубики 1/80 м.е.
   Game.setTerrainTopAt(function(x, z) {
-    return getSurfaceHeight(x, z);
+    return getCubeTopAt(x, z);
   });
-
-  const origFrame = window.onGameFrame;
-  let lastStepX = null, lastStepZ = null, lastDirX = 0, lastDirZ = -1;
-  const UPDATE_STEP = 0.25;
-
-  window.onGameFrame = function(dt) {
-    if (origFrame) origFrame(dt);
-    if (Game.bodies.length === 0) return;
-
-    const p = Game.bodies[0].position;
-    const v = new THREE.Vector3();
-    Game.camera.getWorldDirection(v);
-
-    const vlen = Math.hypot(v.x, v.z);
-    const dx = vlen > 0.01 ? v.x / vlen : lastDirX;
-    const dz = vlen > 0.01 ? v.z / vlen : lastDirZ;
-
-    const sx = Math.floor(p.x / UPDATE_STEP);
-    const sz = Math.floor(p.z / UPDATE_STEP);
-    const angleDiff = Math.hypot(dx - lastDirX, dz - lastDirZ);
-
-    // Обновляем сетку при шаге или при заметном повороте головы (> ~25 градусов)
-    if (sx !== lastStepX || sz !== lastStepZ || angleDiff > 0.45) {
-      lastStepX = sx;
-      lastStepZ = sz;
-      lastDirX = dx;
-      lastDirZ = dz;
-      rebuildGrid(p, v);
-    }
-  };
 })();
 </script>
