@@ -1,0 +1,290 @@
+// ===== chunks.js =====
+// Чанкование мира: чанк 80×80 М.е. (столб), субчанки по 10 М.е. по вертикали.
+// Пустые субчанки не тратят память и не имеют 3D-модели.
+// Рендер-дистанция: 5 чанков. Симуляция: 2 чанка.
+
+(function () {
+    'use strict';
+
+    // ---------- Константы ----------
+    const CHUNK = 80;        // размер чанка по X и Z (М.е.)
+    const SUB = 10;          // высота субчанка (М.е.)
+    const RENDER_DIST = 5;   // дальность прорисовки (чанков по радиусу)
+    const SIM_DIST = 2;      // дальность симуляции (чанков по радиусу)
+
+    // Блоки
+    const BLOCK = { AIR: 0, GRASS: 1, DIRT: 2, STONE: 3 };
+    const BLOCK_COLOR = {
+        [BLOCK.GRASS]: 0x5fae3a,
+        [BLOCK.DIRT]:  0x8a5a2b,
+        [BLOCK.STONE]: 0x7d7d7d
+    };
+
+    // ---------- Хранилище чанков ----------
+    // chunk = { cx, cz, subs: Map(cy -> Uint8Array), meshes: Map(cy -> THREE.Mesh), dirty:Set }
+    const chunks = new Map();
+
+    function key(cx, cz) { return cx + ',' + cz; }
+
+    function newChunk(cx, cz) {
+        return { cx, cz, subs: new Map(), meshes: new Map(), dirty: new Set() };
+    }
+
+    // Индекс блока внутри субчанка
+    function subIndex(lx, y, lz) {
+        return (y % SUB) * CHUNK * CHUNK + lz * CHUNK + lx;
+    }
+
+    // Получить блок в мировых координатах
+    function getBlock(x, y, z) {
+        if (y < 0) return BLOCK.STONE; // ниже мира — твёрдо
+        const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+        const chunk = chunks.get(key(cx, cz));
+        if (!chunk) return BLOCK.AIR;
+        const cy = Math.floor(y / SUB);
+        const data = chunk.subs.get(cy);
+        if (!data) return BLOCK.AIR;
+        return data[subIndex(Math.floor(x) - cx * CHUNK, Math.floor(y), Math.floor(z) - cz * CHUNK)];
+    }
+
+    // ---------- Проверка блока ----------
+    function isSolidBlock(id) { return id !== BLOCK.AIR; }
+
+    // Симуляция работает только в радиусе SIM_DIST чанков от игрока
+    function inSimDist(x, z) {
+        const pcx = Math.floor(window.Player.state.pos.x / CHUNK);
+        const pcz = Math.floor(window.Player.state.pos.z / CHUNK);
+        const dx = Math.floor(x / CHUNK) - pcx, dz = Math.floor(z / CHUNK) - pcz;
+        return Math.hypot(dx, dz) <= SIM_DIST;
+    }
+
+    // Публичная функция столкновений (использует player.js)
+    window.isSolid = function (x, y, z) {
+        const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+        if (!isSolidBlock(getBlock(fx, fy, fz))) return false;
+        return inSimDist(fx, fz);
+    };
+
+    // ---------- Генерация мира ----------
+    // Подключаемый генератор: window.ChunkGen(cx, cz, setLocal)
+    // setLocal(lx, y, lz, id) — заполнить блок внутри чанка.
+    function generateChunk(chunk) {
+        if (typeof window.ChunkGen === 'function') {
+            window.ChunkGen(chunk.cx, chunk.cz, (lx, y, lz, id) => setLocal(chunk, lx, y, lz, id));
+        } else {
+            // Дефолт: плоская равнина, трава на y=0
+            for (let lx = 0; lx < CHUNK; lx++)
+                for (let lz = 0; lz < CHUNK; lz++)
+                    setLocal(chunk, lx, 0, lz, BLOCK.GRASS);
+        }
+        // Отметить все непустые субчанки на перестройку
+        for (const cy of chunk.subs.keys()) chunk.dirty.add(cy);
+    }
+
+    function setLocal(chunk, lx, y, lz, id) {
+        if (id === BLOCK.AIR) return;
+        const cy = Math.floor(y / SUB);
+        let data = chunk.subs.get(cy);
+        if (!data) {
+            data = new Uint8Array(CHUNK * CHUNK * SUB);
+            chunk.subs.set(cy, data);
+        }
+        data[subIndex(lx, y, lz)] = id;
+    }
+
+    // ---------- Построение меша субчанка ----------
+    // Простой greedy-free билдер: для каждого блока добавляем только видимые грани.
+    function buildSubMesh(chunk, cy) {
+        const data = chunk.subs.get(cy);
+        if (!data) return null;
+
+        const positions = [], normals = [], colors = [], indices = [];
+        const faceDirs = [
+            { dir: [1, 0, 0],  corners: [[1,1,0],[1,0,0],[1,1,1],[1,0,1]] },
+            { dir: [-1, 0, 0], corners: [[0,1,1],[0,0,1],[0,1,0],[0,0,0]] },
+            { dir: [0, 1, 0],  corners: [[0,1,1],[1,1,1],[0,1,0],[1,1,0]] },
+            { dir: [0, -1, 0], corners: [[0,0,0],[1,0,0],[0,0,1],[1,0,1]] },
+            { dir: [0, 0, 1],  corners: [[1,1,1],[0,1,1],[1,0,1],[0,0,1]] },
+            { dir: [0, 0, -1], corners: [[0,1,0],[1,1,0],[0,0,0],[1,0,0]] }
+        ];
+
+        const baseX = chunk.cx * CHUNK, baseZ = chunk.cz * CHUNK, baseY = cy * SUB;
+
+        const neighborSolid = (wx, wy, wz) => {
+            if (wz >= baseZ + CHUNK || wz < baseZ || wx >= baseX + CHUNK || wx < baseX) {
+                // блок в соседнем чанке — проверяем через глобальный getBlock
+                return isSolidBlock(getBlock(wx, wy, wz));
+            }
+            if (wy < baseY || wy >= baseY + SUB) {
+                return isSolidBlock(getBlock(wx, wy, wz));
+            }
+            const id = data[subIndex(wx - baseX, wy - baseY, wz - baseZ)];
+            return isSolidBlock(id);
+        };
+
+        for (let y = 0; y < SUB; y++)
+        for (let lz = 0; lz < CHUNK; lz++)
+        for (let lx = 0; lx < CHUNK; lx++) {
+            const id = data[subIndex(lx, y, lz)];
+            if (id === BLOCK.AIR) continue;
+            const color = BLOCK_COLOR[id] || 0x888888;
+            const r = (color >> 16 & 255) / 255, g = (color >> 8 & 255) / 255, b = (color & 255) / 255;
+
+            for (const f of faceDirs) {
+                const nx = baseX + lx + f.dir[0];
+                const ny = baseY + y + f.dir[1];
+                const nz = baseZ + lz + f.dir[2];
+                if (neighborSolid(nx, ny, nz)) continue; // грань скрыта
+
+                const start = positions.length / 3;
+                for (const c of f.corners) {
+                    positions.push(baseX + lx + c[0], baseY + y + c[1], baseZ + lz + c[2]);
+                    normals.push(f.dir[0], f.dir[1], f.dir[2]);
+                    colors.push(r, g, b);
+                }
+                indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
+            }
+        }
+
+        if (positions.length === 0) return null;
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geo.setIndex(indices);
+
+        const mat = window.BlockMaterial || new THREE.MeshLambertMaterial({ vertexColors: true });
+        return new THREE.Mesh(geo, mat);
+    }
+
+    // Перестроить один субчанк
+    function rebuildSub(chunk, cy) {
+        const old = chunk.meshes.get(cy);
+        if (old) {
+            window.scene.remove(old);
+            old.geometry.dispose();
+            chunk.meshes.delete(cy);
+        }
+        if (!chunk.subs.has(cy)) return;
+        const mesh = buildSubMesh(chunk, cy);
+        if (mesh) {
+            window.scene.add(mesh);
+            chunk.meshes.set(cy, mesh);
+        }
+    }
+
+    // ---------- Загрузка/выгрузка чанков ----------
+    function updateChunks() {
+        const pcx = Math.floor(window.Player.state.pos.x / CHUNK);
+        const pcz = Math.floor(window.Player.state.pos.z / CHUNK);
+
+        // Загрузка недостающих
+        for (let dx = -RENDER_DIST; dx <= RENDER_DIST; dx++)
+        for (let dz = -RENDER_DIST; dz <= RENDER_DIST; dz++) {
+            if (Math.hypot(dx, dz) > RENDER_DIST + 0.5) continue;
+            const k = key(pcx + dx, pcz + dz);
+            if (!chunks.has(k)) {
+                const c = newChunk(pcx + dx, pcz + dz);
+                chunks.set(k, c);
+                generateChunk(c);
+            }
+        }
+
+        // Выгрузка далёких
+        for (const [k, c] of chunks) {
+            if (Math.hypot(c.cx - pcx, c.cz - pcz) > RENDER_DIST + 1.5) {
+                for (const mesh of c.meshes.values()) {
+                    window.scene.remove(mesh);
+                    mesh.geometry.dispose();
+                }
+                chunks.delete(k);
+            }
+        }
+    }
+
+    // Очередь перестроек — не более N субчанков за кадр
+    const queue = [];
+    function pumpQueue() {
+        let n = 0;
+        while (queue.length > 0 && n < 2) {
+            const [cx, cz, cy] = queue.pop();
+            const c = chunks.get(key(cx, cz));
+            if (c && c.dirty.has(cy)) {
+                c.dirty.delete(cy);
+                rebuildSub(c, cy);
+                n++;
+            }
+        }
+    }
+
+    // ---------- Редактирование блока ----------
+    // Перестраивает только субчанк (и соседние, если блок на границе)
+    window.setBlock = function (x, y, z, id) {
+        const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+        const chunk = chunks.get(key(cx, cz));
+        if (!chunk) return;
+        const cy = Math.floor(y / SUB);
+
+        if (id === BLOCK.AIR) {
+            const data = chunk.subs.get(cy);
+            if (!data) return;
+            const lx = Math.floor(x) - cx * CHUNK, lz = Math.floor(z) - cz * CHUNK;
+            data[subIndex(lx, y, lz)] = BLOCK.AIR;
+            // Если субчанк стал пустым — удаляем данные, экономим память
+            let empty = true;
+            for (let i = 0; i < data.length; i++) if (data[i] !== BLOCK.AIR) { empty = false; break; }
+            if (empty) chunk.subs.delete(cy);
+        } else {
+            setLocal(chunk, Math.floor(x) - cx * CHUNK, y, Math.floor(z) - cz * CHUNK, id);
+        }
+
+        chunk.dirty.add(cy);
+        queue.push([cx, cz, cy]);
+
+        // Границы субчанка: соседние секции/чанки тоже могут потерять скрытые грани
+        const lx = Math.floor(x) - cx * CHUNK, lz = Math.floor(z) - cz * CHUNK;
+        if (lx === 0)        pushDirty(cx - 1, cz, cy);
+        if (lx === CHUNK-1)  pushDirty(cx + 1, cz, cy);
+        if (lz === 0)        pushDirty(cx, cz - 1, cy);
+        if (lz === CHUNK-1)  pushDirty(cx, cz + 1, cy);
+        if (y % SUB === 0)        pushDirty(cx, cz, cy - 1);
+        if (y % SUB === SUB - 1)  pushDirty(cx, cz, cy + 1);
+    };
+
+    window.getBlock = getBlock;
+
+    function pushDirty(cx, cz, cy) {
+        const c = chunks.get(key(cx, cz));
+        if (c && c.subs.has(cy)) {
+            c.dirty.add(cy);
+            queue.push([cx, cz, cy]);
+        }
+    }
+
+    // ---------- Игровой цикл ----------
+    let lastUpdate = 0;
+    function tick(time) {
+        requestAnimationFrame(tick);
+        const dt = Math.min((time - lastUpdate) / 1000, 0.05);
+        lastUpdate = time;
+
+        window.Player.update(dt);
+        updateChunks();
+        pumpQueue();
+
+        if (window.render) window.render();
+    }
+
+    // Старт (когда всё загружено)
+    window.addEventListener('load', () => {
+        updateChunks();
+        requestAnimationFrame(tick);
+    });
+
+    // ---------- Публичный интерфейс ----------
+    window.Chunks = {
+        CHUNK, SUB, RENDER_DIST, SIM_DIST, BLOCK,
+        chunks, getBlock, setBlock: window.setBlock, updateChunks
+    };
+})();
