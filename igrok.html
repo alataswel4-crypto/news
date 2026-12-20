@@ -1,209 +1,128 @@
-// ===== player.js =====
-// Игрок: джойстик слева, прыжок справа, камера как в Майнкрафте.
-// Вертикальная ориентация.
+<script>
+/* ===== ИГРОК + СЦЕНА ===== */
+/* Подтягиваем three.js, если его ещё нет (лоадер не грузит внешние скрипты) */
+if (typeof THREE === 'undefined') {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js', false);
+    xhr.send();
+    (0, eval)(xhr.responseText);
+}
 
-(function () {
-    'use strict';
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 120, 400);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 500);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.DirectionalLight(0xffffff, 1));
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+window.scene = scene;
+window.BlockMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+window.render = () => renderer.render(scene, camera);
+addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+});
 
-    // ---------- Константы игрока ----------
-    const PLAYER = {
-        height: 1.7,          // высота глаз (М.е.)
-        width: 0.6,           // ширина (М.е.)
-        walkSpeed: 4.3,       // скорость ходьбы (М.е./сек)
-        jumpSpeed: 8.0,       // начальная скорость прыжка (М.е./сек)
-        gravity: 24.0,        // гравитация (М.е./сек²)
-        mouseSens: 0.0035,    // чувствительность поворота камеры
-        joyRadius: 70,        // радиус джойстика в px
-        eyeStart: 40          // стартовая высота (М.е.)
+const PLAYER = {
+    height: 1.7, width: 0.6, walkSpeed: 4.3, jumpSpeed: 8, gravity: 24,
+    lookSens: 0.0035, joyRadius: 70, eyeStart: 40
+};
+const S = { pos: { x: 0.5, y: PLAYER.eyeStart, z: 0.5 }, vel: { x: 0, y: 0, z: 0 },
+    yaw: 0, pitch: 0, onGround: false, joystick: { x: 0, y: 0, active: false } };
+
+function applyRotation() {
+    S.pitch = Math.max(-1.56, Math.min(1.56, S.pitch));
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = S.yaw;
+    camera.rotation.x = S.pitch;
+    camera.position.set(S.pos.x, S.pos.y, S.pos.z);
+}
+
+function collides(px, py, pz) {
+    const hw = PLAYER.width / 2, feet = py - PLAYER.height;
+    for (const dx of [-hw, hw]) for (const dz of [-hw, dz]) for (const dz2 of [-hw, hw])
+        for (const dy of [feet + 0.05, py - 0.1, py - 0.5])
+            if (isSolid(px + dx, dy, pz + dz2)) return true;
+    return false;
+}
+
+function updatePlayer(dt) {
+    let mx = S.joystick.x, mz = S.joystick.y;
+    if (!S.joystick.active) { mx = 0; mz = 0; }
+    else { const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; } }
+    const sin = Math.sin(S.yaw), cos = Math.cos(S.yaw);
+    S.vel.x = (-mz * sin + mx * cos) * PLAYER.walkSpeed;
+    S.vel.z = (-mz * cos - mx * sin) * PLAYER.walkSpeed;
+    S.vel.y -= PLAYER.gravity * dt;
+    const move = (axis, amt) => {
+        if (!amt) return;
+        const old = S.pos[axis];
+        S.pos[axis] += amt;
+        if (collides(S.pos.x, S.pos.y, S.pos.z)) {
+            S.pos[axis] = old;
+            if (axis === 'y') { if (S.vel.y < 0) S.onGround = true; S.vel.y = 0; }
+        }
     };
+    move('x', S.vel.x * dt); move('z', S.vel.z * dt); move('y', S.vel.y * dt);
+    if (!collides(S.pos.x, S.pos.y - 0.05, S.pos.z)) S.onGround = false;
+    applyRotation();
+}
 
-    // ---------- Состояние игрока ----------
-    const state = {
-        pos: { x: 0.5, y: PLAYER.eyeStart, z: 0.5 }, // позиция глаз
-        vel: { x: 0, y: 0, z: 0 },
-        yaw: 0,               // поворот влево-вправо (рад)
-        pitch: 0,             // наклон вверх-вниз (рад)
-        onGround: false,
-        joystick: { x: 0, y: 0, active: false }
-    };
+function jump() { if (S.onGround) { S.vel.y = PLAYER.jumpSpeed; S.onGround = false; } }
 
-    // ---------- Управление камерой (вращение) ----------
-    function applyRotation() {
-        state.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, state.pitch));
-        camera.rotation.order = 'YXZ';
-        camera.rotation.y = state.yaw;
-        camera.rotation.x = state.pitch;
-        camera.position.set(state.pos.x, state.pos.y, state.pos.z);
+/* джойстик слева */
+const joy = document.createElement('div');
+joy.style.cssText = 'position:fixed;left:0;bottom:0;width:45vw;height:45vh;z-index:100;touch-action:none;';
+document.body.appendChild(joy);
+const joyBase = document.createElement('div');
+joyBase.style.cssText = 'position:absolute;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.15);border:2px solid rgba(255,255,255,.4);left:30px;bottom:40px;pointer-events:none;';
+joy.appendChild(joyBase);
+const stick = document.createElement('div');
+stick.style.cssText = 'position:absolute;width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.55);left:63px;bottom:73px;pointer-events:none;';
+joyBase.appendChild(stick);
+let joyId = null;
+function joyMove(t) {
+    const r = joyBase.getBoundingClientRect();
+    let dx = t.clientX - (r.left + 60), dy = t.clientY - (r.top + 60);
+    const d = Math.hypot(dx, dy), m = PLAYER.joyRadius;
+    if (d > m) { dx = dx / d * m; dy = dy / d * m; }
+    stick.style.left = (63 + dx) + 'px';
+    stick.style.bottom = (73 - dy) + 'px';
+    S.joystick.x = dx / m; S.joystick.y = dy / m; S.joystick.active = true;
+}
+function joyEnd() { joyId = null; stick.style.left = '63px'; stick.style.bottom = '73px';
+    S.joystick.x = 0; S.joystick.y = 0; S.joystick.active = false; }
+joy.addEventListener('touchstart', e => { e.preventDefault();
+    if (joyId === null) { joyId = e.changedTouches[0].identifier; joyMove(e.changedTouches[0]); } }, { passive: false });
+joy.addEventListener('touchmove', e => { e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === joyId) joyMove(t); }, { passive: false });
+joy.addEventListener('touchend', e => { for (const t of e.changedTouches) if (t.identifier === joyId) joyEnd(); });
+
+/* прыжок справа */
+const jb = document.createElement('div');
+jb.style.cssText = 'position:fixed;right:30px;bottom:60px;width:90px;height:90px;border-radius:50%;background:rgba(255,255,255,.25);border:2px solid rgba(255,255,255,.5);z-index:100;display:flex;align-items:center;justify-content:center;font-size:36px;color:#fff;user-select:none;touch-action:none;';
+jb.textContent = '⬆';
+document.body.appendChild(jb);
+jb.addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
+
+/* камера свайпом */
+let lookId = null, lx = 0, ly = 0;
+document.addEventListener('touchstart', e => {
+    for (const t of e.changedTouches)
+        if (lookId === null && !joy.contains(t.target) && t.target !== jb) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+    for (const t of e.changedTouches) if (t.identifier === lookId) {
+        S.yaw -= (t.clientX - lx) * PLAYER.lookSens;
+        S.pitch -= (t.clientY - ly) * PLAYER.lookSens;
+        lx = t.clientX; ly = t.clientY;
     }
+}, { passive: true });
+document.addEventListener('touchend', e => { for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null; });
 
-    // ---------- Физика: столкновения ----------
-    // world.js может определить window.isSolid(x, y, z) — проверка блока.
-    function isSolid(x, y, z) {
-        if (typeof window.isSolid === 'function') return window.isSolid(x, y, z);
-        return y < 0; // по умолчанию: твёрдая земля на y=0
-    }
-
-    // Столкновение коробки игрока с миром (по осям отдельно)
-    function collides(px, py, pz) {
-        const hw = PLAYER.width / 2;
-        const feetY = py - PLAYER.height; // низ игрока
-        for (const dx of [-hw, hw]) {
-            for (const dz of [-hw, hw]) {
-                for (const dy of [feetY + 0.05, py - 0.1, py - 0.5]) {
-                    if (isSolid(Math.floor(px + dx), Math.floor(dy), Math.floor(pz + dz))) return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    // ---------- Обновление игрока ----------
-    function update(dt) {
-        // Движение относительно взгляда
-        let mx = state.joystick.x, mz = state.joystick.y;
-        if (state.joystick.active) {
-            const len = Math.hypot(mx, mz);
-            if (len > 1) { mx /= len; mz /= len; }
-        } else { mx = 0; mz = 0; }
-
-        const sin = Math.sin(state.yaw), cos = Math.cos(state.yaw);
-        const vx = (-mz * sin + mx * cos) * PLAYER.walkSpeed;
-        const vz = (-mz * cos - mx * sin) * PLAYER.walkSpeed;
-        state.vel.x = vx;
-        state.vel.z = vz;
-
-        // Гравитация
-        state.vel.y -= PLAYER.gravity * dt;
-
-        // Перемещение по осям с проверкой столкновений
-        const move = (axis, amount) => {
-            if (amount === 0) return;
-            const old = state.pos[axis];
-            state.pos[axis] += amount;
-            if (collides(state.pos.x, state.pos.y, state.pos.z)) {
-                state.pos[axis] = old;
-                if (axis === 'y') {
-                    if (state.vel.y < 0) state.onGround = true;
-                    state.vel.y = 0;
-                }
-            }
-        };
-        move('x', state.vel.x * dt);
-        move('z', state.vel.z * dt);
-        move('y', state.vel.y * dt);
-
-        // Если стоим — проверяем землю под собой
-        if (!collides(state.pos.x, state.pos.y - 0.05, state.pos.z)) {
-            state.onGround = false;
-        }
-
-        applyRotation();
-    }
-
-    // Прыжок
-    function jump() {
-        if (state.onGround) {
-            state.vel.y = PLAYER.jumpSpeed;
-            state.onGround = false;
-        }
-    }
-
-    // ---------- UI: джойстик слева ----------
-    const joyZone = document.createElement('div');
-    joyZone.style.cssText = 'position:fixed;left:0;bottom:0;width:45vw;height:45vh;z-index:100;touch-action:none;';
-    document.body.appendChild(joyZone);
-
-    const joyBase = document.createElement('div');
-    joyBase.style.cssText = 'position:absolute;width:120px;height:120px;border-radius:50%;' +
-        'background:rgba(255,255,255,0.15);border:2px solid rgba(255,255,255,0.4);' +
-        'left:30px;bottom:40px;pointer-events:none;';
-    joyZone.appendChild(joyBase);
-
-    const joyStick = document.createElement('div');
-    joyStick.style.cssText = 'position:absolute;width:54px;height:54px;border-radius:50%;' +
-        'background:rgba(255,255,255,0.55);left:63px;bottom:73px;pointer-events:none;';
-    joyBase.appendChild(joyStick);
-
-    let joyId = null;
-    function joyUpdate(touch) {
-        const r = joyBase.getBoundingClientRect();
-        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        let dx = touch.clientX - cx, dy = touch.clientY - cy;
-        const dist = Math.hypot(dx, dy), max = PLAYER.joyRadius;
-        if (dist > max) { dx = dx / dist * max; dy = dy / dist * max; }
-        joyStick.style.left = (63 + dx) + 'px';
-        joyStick.style.bottom = (73 - dy) + 'px';
-        state.joystick.x = dx / max;
-        state.joystick.y = dy / max;
-        state.joystick.active = true;
-    }
-    function joyEnd() {
-        joyId = null;
-        joyStick.style.left = '63px';
-        joyStick.style.bottom = '73px';
-        state.joystick.x = 0;
-        state.joystick.y = 0;
-        state.joystick.active = false;
-    }
-
-    joyZone.addEventListener('touchstart', e => {
-        e.preventDefault();
-        if (joyId === null) {
-            joyId = e.changedTouches[0].identifier;
-            joyUpdate(e.changedTouches[0]);
-        }
-    }, { passive: false });
-    joyZone.addEventListener('touchmove', e => {
-        e.preventDefault();
-        for (const t of e.changedTouches) if (t.identifier === joyId) joyUpdate(t);
-    }, { passive: false });
-    joyZone.addEventListener('touchend', e => {
-        for (const t of e.changedTouches) if (t.identifier === joyId) joyEnd();
-    });
-
-    // ---------- UI: кнопка прыжка справа ----------
-    const jumpBtn = document.createElement('div');
-    jumpBtn.style.cssText = 'position:fixed;right:30px;bottom:60px;width:90px;height:90px;' +
-        'border-radius:50%;background:rgba(255,255,255,0.25);border:2px solid rgba(255,255,255,0.5);' +
-        'z-index:100;display:flex;align-items:center;justify-content:center;' +
-        'font-size:36px;color:#fff;user-select:none;touch-action:none;';
-    jumpBtn.textContent = '⬆';
-    document.body.appendChild(jumpBtn);
-    jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
-
-    // ---------- Поворот камеры: свайп по остальной части экрана ----------
-    let lookId = null, lookX = 0, lookY = 0;
-
-    document.addEventListener('touchstart', e => {
-        for (const t of e.changedTouches) {
-            if (lookId === null && !joyZone.contains(e.target) && e.target !== jumpBtn) {
-                lookId = t.identifier;
-                lookX = t.clientX;
-                lookY = t.clientY;
-            }
-        }
-    }, { passive: true });
-    document.addEventListener('touchmove', e => {
-        for (const t of e.changedTouches) {
-            if (t.identifier === lookId) {
-                state.yaw -= (t.clientX - lookX) * PLAYER.mouseSens;
-                state.pitch -= (t.clientY - lookY) * PLAYER.mouseSens;
-                applyRotation();
-                lookX = t.clientX;
-                lookY = t.clientY;
-            }
-        }
-    }, { passive: true });
-    document.addEventListener('touchend', e => {
-        for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null;
-    });
-
-    // ---------- Публичный интерфейс ----------
-    window.Player = {
-        state,
-        update,
-        jump,
-        applyRotation,
-        constants: PLAYER
-    };
-})();
+window.Player = { state: S, update: updatePlayer, jump, constants: PLAYER };
+</script>
