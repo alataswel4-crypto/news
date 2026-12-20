@@ -7,10 +7,8 @@
 <body>
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
-// ===== Экспорт =====
 window.Game = {};
 
-// ===== Сцена =====
 const scene = new THREE.Scene();
 
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 5000);
@@ -21,38 +19,23 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
-// ===== Константы =====
 const G = 9.80665;
 const CHUNK_SIZE = 100;
 
-// ===== Чанки =====
 const chunks = new Map();
-
 function worldToChunk(pos) {
-  return {
-    cx: Math.floor(pos.x / CHUNK_SIZE),
-    cy: Math.floor(pos.y / CHUNK_SIZE),
-    cz: Math.floor(pos.z / CHUNK_SIZE)
-  };
+  return { cx: Math.floor(pos.x / CHUNK_SIZE), cy: Math.floor(pos.y / CHUNK_SIZE), cz: Math.floor(pos.z / CHUNK_SIZE) };
 }
-
 function getOrCreateChunk(cx, cy, cz) {
   const key = cx + "," + cy + "," + cz;
   let chunk = chunks.get(key);
-  if (!chunk) {
-    chunk = { cx, cy, cz, objects: [] };
-    chunks.set(key, chunk);
-  }
+  if (!chunk) { chunk = { cx, cy, cz, objects: [] }; chunks.set(key, chunk); }
   return chunk;
 }
 
-// ===== Тела =====
 const bodies = [];
 
-// ===== Рельеф =====
 let rawTerrainTopAt = function(x, z) { return 0; };
-
-// ===== Тип поверхности (по умолчанию — земля) =====
 let groundTypeAt = function(x, z) { return 'earth'; };
 
 // ===== Копание =====
@@ -65,8 +48,24 @@ function getDigDepthAt(x, z) {
   return digMap.get(Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL)) || 0;
 }
 
+// ===== Насыпи (мантия от кубиков) =====
+const raiseMap = new Map();
+let terrainDirty = false;
+
+function getRaiseHeightAt(x, z) {
+  return raiseMap.get(Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL)) || 0;
+}
+
+function raiseAt(x, z, h) {
+  const cx = Math.floor(x / DIG_CELL);
+  const cz = Math.floor(z / DIG_CELL);
+  const key = cx + "," + cz;
+  raiseMap.set(key, (raiseMap.get(key) || 0) + h);
+  terrainDirty = true;
+}
+
 function terrainTopAt(x, z) {
-  return rawTerrainTopAt(x, z) - getDigDepthAt(x, z);
+  return rawTerrainTopAt(x, z) + getRaiseHeightAt(x, z) - getDigDepthAt(x, z);
 }
 
 function digAt(x, z, radius, depth) {
@@ -80,15 +79,25 @@ function digAt(x, z, radius, depth) {
       const key = cx + "," + cz;
       const cur = digMap.get(key) || 0;
       const next = Math.min(cur + depth, MAX_DIG);
-      if (next !== cur) {
-        digMap.set(key, next);
-        cells.push(cx, cz);
-      }
+      if (next !== cur) { digMap.set(key, next); cells.push(cx, cz); }
     }
   }
-  if (cells.length) {
-    for (const fn of digListeners) fn(cells);
-  }
+  if (cells.length) for (const fn of digListeners) fn(cells);
+}
+
+// ===== Кубики-тела (падающие шарики) =====
+const cubeBodies = [];
+
+function addCubeBody(x, y, z, size, type) {
+  const cb = {
+    position: { x, y, z },
+    velocity: 0,
+    size: size,
+    type: type || 'earth',
+    isCube: true
+  };
+  cubeBodies.push(cb);
+  return cb;
 }
 
 function addBody(body) {
@@ -98,7 +107,6 @@ function addBody(body) {
   return body;
 }
 
-// ===== Экспорт =====
 Object.assign(window.Game, {
   scene, camera, renderer,
   G, CHUNK_SIZE,
@@ -106,6 +114,10 @@ Object.assign(window.Game, {
   worldToChunk, getOrCreateChunk,
   DIG_CELL,
   digAt, getDigDepthAt,
+  raiseAt, getRaiseHeightAt,
+  isTerrainDirty: function() { return terrainDirty; },
+  clearTerrainDirty: function() { terrainDirty = false; },
+  cubeBodies, addCubeBody,
   setTerrainTopAt: function(fn) { rawTerrainTopAt = fn; },
   getTerrainTopAt: function(x, z) { return terrainTopAt(x, z); },
   setGroundTypeAt: function(fn) { groundTypeAt = fn; },
@@ -113,33 +125,36 @@ Object.assign(window.Game, {
   onDigChange: function(fn) { digListeners.add(fn); }
 });
 
-// ===== Цикл =====
 let last = performance.now();
 
 function animate(now) {
   requestAnimationFrame(animate);
-
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
 
   for (const b of bodies) {
     if (b.isStatic) continue;
-
     b.velocity += G * dt;
     b.position.y -= b.velocity * dt;
-
     if (b.collidesWithTerrain !== false) {
       const top = terrainTopAt(b.position.x, b.position.z);
-      if (b.position.y <= top) {
-        b.position.y = top;
-        b.velocity = 0;
-      }
+      if (b.position.y <= top) { b.position.y = top; b.velocity = 0; }
     }
   }
 
-  if (typeof window.onGameFrame === 'function') {
-    window.onGameFrame(dt);
+  // Кубики-тела: гравитация, приземление → встраивание в рельеф
+  for (let i = cubeBodies.length - 1; i >= 0; i--) {
+    const cb = cubeBodies[i];
+    cb.velocity += G * dt;
+    cb.position.y -= cb.velocity * dt;
+    const top = terrainTopAt(cb.position.x, cb.position.z) + cb.size / 2;
+    if (cb.position.y <= top) {
+      raiseAt(cb.position.x, cb.position.z, cb.size);
+      cubeBodies.splice(i, 1);
+    }
   }
+
+  if (typeof window.onGameFrame === 'function') window.onGameFrame(dt);
 
   renderer.render(scene, camera);
 }
