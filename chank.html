@@ -1,22 +1,19 @@
 // ===== chunks.js =====
-// Чанкование мира: чанк — столб 80×80 М.е., разделён по вертикали на субчанки
-// высотой 10 М.е. (секция 80×80×10).
-// Пустая секция (только воздух) не занимает память и не имеет 3D-модели.
-// При изменении блока перестраивается только один субчанк.
-// Рендер-дистанция: 5 чанков. Симуляция: 2 чанка.
-// Ниже y=0 блоков нет вообще.
+// Чанк — столб 80×80 М.е., субчанки по высоте 10 М.е. (секции 80×80×10).
+// Пустая секция не хранится и не имеет модели. При правке блока
+// перестраивается только один субчанк (+ сосед, если блок на границе).
+// Рендер: 5 чанков, симуляция: 2 чанка. Ниже y=0 мира нет.
 
 (function () {
     'use strict';
 
     // ---------- Константы ----------
-    const CHUNK = 80;        // размер чанка по X и Z (М.е.)
-    const SUB = 10;          // высота субчанка (М.е.)
-    const RENDER_DIST = 5;   // дальность прорисовки (чанков по радиусу)
-    const SIM_DIST = 2;      // дальность симуляции (чанков по радиусу)
-    const WORLD_BOTTOM = 0;  // ниже этого уровня мира нет
+    const CHUNK = 80, SUB = 10;
+    const RENDER_DIST = 5, SIM_DIST = 2;
+    const WORLD_BOTTOM = 0;
+    const GEN_PER_FRAME = 2;      // сколько чанков генерируем за кадр
+    const BUILD_BUDGET_MS = 5;    // сколько мс за кадр тратим на сборку мешей
 
-    // Блоки
     const BLOCK = { AIR: 0, GRASS: 1, DIRT: 2, STONE: 3 };
     const BLOCK_COLOR = {
         [BLOCK.GRASS]: 0x5fae3a,
@@ -24,68 +21,67 @@
         [BLOCK.STONE]: 0x7d7d7d
     };
 
-    // ---------- Хранилище чанков ----------
-    // chunk = { cx, cz, subs: Map(cy -> Uint8Array), meshes: Map(cy -> THREE.Mesh), dirty: Set }
+    // ---------- Хранилище ----------
+    // chunk = { cx, cz, subs: Map(cy -> Uint8Array), meshes: Map(cy -> Mesh) }
     const chunks = new Map();
+    const key = (cx, cz) => cx + ',' + cz;
 
-    function key(cx, cz) { return cx + ',' + cz; }
-
-    function newChunk(cx, cz) {
-        return { cx, cz, subs: new Map(), meshes: new Map(), dirty: new Set() };
-    }
-
-    // Индекс блока внутри субчанка
-    function subIndex(lx, y, lz) {
-        return (y % SUB) * CHUNK * CHUNK + lz * CHUNK + lx;
-    }
-
-    // ---------- Доступ к блокам ----------
-    // Возвращает блок в мировых координатах.
-    // Ниже WORLD_BOTTOM и чанков вне памяти — воздух.
+    // ---------- Блоки ----------
     function getBlock(x, y, z) {
-        if (y < WORLD_BOTTOM) return BLOCK.AIR; // ниже 0 ничего нет
+        x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+        if (y < WORLD_BOTTOM) return BLOCK.AIR;
         const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
         const chunk = chunks.get(key(cx, cz));
         if (!chunk) return BLOCK.AIR;
-        const cy = Math.floor(y / SUB);
-        const data = chunk.subs.get(cy);
+        const data = chunk.subs.get(Math.floor(y / SUB));
         if (!data) return BLOCK.AIR;
-        return data[subIndex(Math.floor(x) - cx * CHUNK, Math.floor(y), Math.floor(z) - cz * CHUNK)];
+        return data[(y % SUB) * CHUNK * CHUNK + (z - cz * CHUNK) * CHUNK + (x - cx * CHUNK)];
     }
 
-    function isSolidBlock(id) { return id !== BLOCK.AIR; }
+    const isSolidBlock = id => id !== BLOCK.AIR;
 
-    // Симуляция работает только в радиусе SIM_DIST чанков от игрока
+    // Симуляция только в радиусе SIM_DIST чанков от игрока
     function inSimDist(x, z) {
-        const pcx = Math.floor(window.Player.state.pos.x / CHUNK);
-        const pcz = Math.floor(window.Player.state.pos.z / CHUNK);
-        const dx = Math.floor(x / CHUNK) - pcx, dz = Math.floor(z / CHUNK) - pcz;
-        return Math.hypot(dx, dz) <= SIM_DIST;
+        const p = window.Player.state.pos;
+        const dx = Math.floor(x / CHUNK) - Math.floor(p.x / CHUNK);
+        const dz = Math.floor(z / CHUNK) - Math.floor(p.z / CHUNK);
+        return dx * dx + dz * dz <= SIM_DIST * SIM_DIST;
     }
 
-    // Столкновения: физика есть только в зоне симуляции. Ниже 0 — пустота.
     window.isSolid = function (x, y, z) {
         if (y < WORLD_BOTTOM) return false;
-        const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
-        if (!isSolidBlock(getBlock(fx, fy, fz))) return false;
-        return inSimDist(fx, fz);
+        if (!isSolidBlock(getBlock(x, y, z))) return false;
+        return inSimDist(x, z);
     };
 
-    // ---------- Генерация мира ----------
-    // Подключаемый генератор: window.ChunkGen(cx, cz, setLocal)
-    // setLocal(lx, y, lz, id) — заполнить блок внутри чанка (y >= 0).
-    function generateChunk(chunk) {
+    window.getBlock = getBlock;
+
+    // ---------- Генерация ----------
+    // window.ChunkGen(cx, cz, setLocal) — внешний генератор, если задан.
+    function generateChunk(cx, cz) {
+        const chunk = { cx, cz, subs: new Map(), meshes: new Map() };
+        chunks.set(key(cx, cz), chunk);
+
         if (typeof window.ChunkGen === 'function') {
-            window.ChunkGen(chunk.cx, chunk.cz, (lx, y, lz, id) => {
+            window.ChunkGen(cx, cz, (lx, y, lz, id) => {
                 if (y >= WORLD_BOTTOM) setLocal(chunk, lx, y, lz, id);
             });
         } else {
-            // Дефолт: плоская равнина, трава на y=0, ниже — пустота
+            // Дефолт: слой травы на y=0
             for (let lx = 0; lx < CHUNK; lx++)
                 for (let lz = 0; lz < CHUNK; lz++)
                     setLocal(chunk, lx, 0, lz, BLOCK.GRASS);
         }
-        for (const cy of chunk.subs.keys()) chunk.dirty.add(cy);
+
+        // Свои субчанки — в очередь сборки
+        for (const cy of chunk.subs.keys()) buildQueue.push([cx, cz, cy]);
+
+        // Существующие соседи: их грани на стыке могли быть построены,
+        // когда этого чанка ещё не было — перестраиваем их уровни.
+        for (const [nx, nz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+            const n = chunks.get(key(cx + nx, cz + nz));
+            if (n) for (const cy of n.subs.keys()) buildQueue.push([nx + cx, nz + cz, cy]);
+        }
     }
 
     function setLocal(chunk, lx, y, lz, id) {
@@ -96,62 +92,53 @@
             data = new Uint8Array(CHUNK * CHUNK * SUB);
             chunk.subs.set(cy, data);
         }
-        data[subIndex(lx, y, lz)] = id;
+        data[(y % SUB) * CHUNK * CHUNK + lz * CHUNK + lx] = id;
     }
 
-    // ---------- Построение меша субчанка ----------
-    // Добавляем только видимые грани. Ниже 0 мира нет, но нижние грани
-    // уровня y=0 не рисуем: под миром всё равно ничего не видно.
+    // ---------- Сборка меша субчанка ----------
     function buildSubMesh(chunk, cy) {
         const data = chunk.subs.get(cy);
         if (!data) return null;
 
-        const positions = [], normals = [], colors = [], indices = [];
-        const faceDirs = [
-            { dir: [1, 0, 0],  corners: [[1,1,0],[1,0,0],[1,1,1],[1,0,1]] },
-            { dir: [-1, 0, 0], corners: [[0,1,1],[0,0,1],[0,1,0],[0,0,0]] },
-            { dir: [0, 1, 0],  corners: [[0,1,1],[1,1,1],[0,1,0],[1,1,0]] },
-            { dir: [0, -1, 0], corners: [[0,0,0],[1,0,0],[0,0,1],[1,0,1]] },
-            { dir: [0, 0, 1],  corners: [[1,1,1],[0,1,1],[1,0,1],[0,0,1]] },
-            { dir: [0, 0, -1], corners: [[0,1,0],[1,1,0],[0,0,0],[1,0,0]] }
-        ];
+        const baseX = chunk.cx * CHUNK, baseY = cy * SUB, baseZ = chunk.cz * CHUNK;
+        const positions = [], colors = [], indices = [];
 
-        const baseX = chunk.cx * CHUNK, baseZ = chunk.cz * CHUNK, baseY = cy * SUB;
-
+        // Видима ли грань: сосед через границы чанка/субчанка берём глобально.
+        // Ниже дна мира «твёрдо» — нижние грани уровня 0 не рисуем.
         const neighborSolid = (wx, wy, wz) => {
-            // Ниже мира «твёрдо» только для отсечения нижних граней уровня 0 —
-            // реальной физики там нет (isSolid вернёт false).
             if (wy < WORLD_BOTTOM) return true;
-            if (wz >= baseZ + CHUNK || wz < baseZ || wx >= baseX + CHUNK || wx < baseX) {
+            const lx = wx - baseX, ly = wy - baseY, lz = wz - baseZ;
+            if (lx < 0 || lx >= CHUNK || lz < 0 || lz >= CHUNK || ly < 0 || ly >= SUB) {
                 return isSolidBlock(getBlock(wx, wy, wz));
             }
-            if (wy < baseY || wy >= baseY + SUB) {
-                return isSolidBlock(getBlock(wx, wy, wz));
-            }
-            return isSolidBlock(data[subIndex(wx - baseX, wy - baseY, wz - baseZ)]);
+            return isSolidBlock(data[ly * CHUNK * CHUNK + lz * CHUNK + lx]);
         };
+
+        const FACES = [
+            { d: [1, 0, 0],  c: [[1,1,0],[1,0,0],[1,1,1],[1,0,1]] },
+            { d: [-1,0, 0],  c: [[0,1,1],[0,0,1],[0,1,0],[0,0,0]] },
+            { d: [0, 1, 0],  c: [[0,1,1],[1,1,1],[0,1,0],[1,1,0]] },
+            { d: [0, -1,0],  c: [[0,0,0],[1,0,0],[0,0,1],[1,0,1]] },
+            { d: [0, 0, 1],  c: [[1,1,1],[0,1,1],[1,0,1],[0,0,1]] },
+            { d: [0, 0,-1],  c: [[0,1,0],[1,1,0],[0,0,0],[1,0,0]] }
+        ];
 
         for (let y = 0; y < SUB; y++)
         for (let lz = 0; lz < CHUNK; lz++)
         for (let lx = 0; lx < CHUNK; lx++) {
-            const id = data[subIndex(lx, y, lz)];
+            const id = data[y * CHUNK * CHUNK + lz * CHUNK + lx];
             if (id === BLOCK.AIR) continue;
             const color = BLOCK_COLOR[id] || 0x888888;
             const r = (color >> 16 & 255) / 255, g = (color >> 8 & 255) / 255, b = (color & 255) / 255;
 
-            for (const f of faceDirs) {
-                const nx = baseX + lx + f.dir[0];
-                const ny = baseY + y + f.dir[1];
-                const nz = baseZ + lz + f.dir[2];
-                if (neighborSolid(nx, ny, nz)) continue;
-
-                const start = positions.length / 3;
-                for (const c of f.corners) {
+            for (const f of FACES) {
+                if (neighborSolid(baseX + lx + f.d[0], baseY + y + f.d[1], baseZ + lz + f.d[2])) continue;
+                const s = positions.length / 3;
+                for (const c of f.c) {
                     positions.push(baseX + lx + c[0], baseY + y + c[1], baseZ + lz + c[2]);
-                    normals.push(f.dir[0], f.dir[1], f.dir[2]);
                     colors.push(r, g, b);
                 }
-                indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
+                indices.push(s, s + 1, s + 2, s + 2, s + 1, s + 3);
             }
         }
 
@@ -159,7 +146,8 @@
 
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(
+            buildNormals(positions, indices), 3));
         geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         geo.setIndex(indices);
 
@@ -167,8 +155,29 @@
         return new THREE.Mesh(geo, mat);
     }
 
-    // Перестроить один субчанк
-    function rebuildSub(chunk, cy) {
+    // Нормали из порядка вершин граней (у нас осевые грани — нормаль известна заранее,
+    // но проще пересчитать: грань всегда плоская)
+    function buildNormals(positions, indices) {
+        // Для осевых граней нормаль одинакова на всей грани, а грани идут
+        // четвёрками вершин — считаем по первым трём вершинам грани.
+        const normals = new Float32Array(positions.length);
+        for (let i = 0; i < indices.length; i += 6) {
+            const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+            const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+            const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+            let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            const len = Math.hypot(nx, ny, nz) || 1;
+            nx /= len; ny /= len; nz /= len;
+            for (const idx of [indices[i], indices[i + 1], indices[i + 2], indices[i + 4]]) {
+                normals[idx * 3] = nx; normals[idx * 3 + 1] = ny; normals[idx * 3 + 2] = nz;
+            }
+        }
+        return normals;
+    }
+
+    function rebuildSub(cx, cz, cy) {
+        const chunk = chunks.get(key(cx, cz));
+        if (!chunk) return;
         const old = chunk.meshes.get(cy);
         if (old) {
             window.scene.remove(old);
@@ -183,26 +192,73 @@
         }
     }
 
-    // ---------- Загрузка/выгрузка чанков ----------
-    function updateChunks() {
-        const pcx = Math.floor(window.Player.state.pos.x / CHUNK);
-        const pcz = Math.floor(window.Player.state.pos.z / CHUNK);
+    // ---------- Очереди сборки ----------
+    // fastQueue — правки блоков (мгновенно), buildQueue — генерация (с бюджетом времени)
+    const fastQueue = [], buildQueue = [];
+    const inQueue = new Set();
 
-        // Загрузка недостающих в радиусе RENDER_DIST
+    function pushBuild(cx, cz, cy) {
+        const chunk = chunks.get(key(cx, cz));
+        if (!chunk || !chunk.subs.has(cy)) return;
+        const k = key(cx, cz) + ':' + cy;
+        if (inQueue.has(k)) return;
+        inQueue.add(k);
+        buildQueue.push([cx, cz, cy, k]);
+    }
+
+    function popBuild(cx, cz, cy, k) {
+        inQueue.delete(k);
+        rebuildSub(cx, cz, cy);
+    }
+
+    function pumpBuilds() {
+        // Правки игрока — сразу, чтобы отклик был мгновенным
+        while (fastQueue.length > 0) {
+            const [cx, cz, cy, k] = fastQueue.pop();
+            popBuild(cx, cz, cy, k);
+        }
+        // Остальное — не дольше BUILD_BUDGET_MS за кадр
+        const t0 = performance.now();
+        while (buildQueue.length > 0 && performance.now() - t0 < BUILD_BUDGET_MS) {
+            const [cx, cz, cy, k] = buildQueue.pop();
+            popBuild(cx, cz, cy, k);
+        }
+    }
+
+    // ---------- Загрузка/выгрузка чанков ----------
+    const pendingGen = new Set();
+    const genQueue = [];
+
+    function updateChunks() {
+        const p = window.Player.state.pos;
+        const pcx = Math.floor(p.x / CHUNK), pcz = Math.floor(p.z / CHUNK);
+
+        // Собираем список недостающих чанков, сортируем по расстоянию
+        genQueue.length = 0;
         for (let dx = -RENDER_DIST; dx <= RENDER_DIST; dx++)
         for (let dz = -RENDER_DIST; dz <= RENDER_DIST; dz++) {
-            if (Math.hypot(dx, dz) > RENDER_DIST + 0.5) continue;
-            const k = key(pcx + dx, pcz + dz);
-            if (!chunks.has(k)) {
-                const c = newChunk(pcx + dx, pcz + dz);
-                chunks.set(k, c);
-                generateChunk(c);
+            const d2 = dx * dx + dz * dz;
+            if (d2 > (RENDER_DIST + 0.5) * (RENDER_DIST + 0.5)) continue;
+            const cx = pcx + dx, cz = pcz + dz, k = key(cx, cz);
+            if (!chunks.has(k) && !pendingGen.has(k)) {
+                genQueue.push([d2, cx, cz, k]);
             }
+        }
+        genQueue.sort((a, b) => a[0] - b[0]);
+
+        // Генерируем не больше GEN_PER_FRAME за кадр — без фризов
+        for (let i = 0; i < GEN_PER_FRAME && i < genQueue.length; i++) {
+            const [, cx, cz, k] = genQueue[i];
+            pendingGen.add(k);
+            generateChunk(cx, cz);
+            pendingGen.delete(k);
         }
 
         // Выгрузка далёких
+        const limit = (RENDER_DIST + 1.5) * (RENDER_DIST + 1.5);
         for (const [k, c] of chunks) {
-            if (Math.hypot(c.cx - pcx, c.cz - pcz) > RENDER_DIST + 1.5) {
+            const dx = c.cx - pcx, dz = c.cz - pcz;
+            if (dx * dx + dz * dz > limit) {
                 for (const mesh of c.meshes.values()) {
                     window.scene.remove(mesh);
                     mesh.geometry.dispose();
@@ -212,79 +268,52 @@
         }
     }
 
-    // Очередь перестроек — не более N субчанков за кадр
-    const queue = [];
-    function pumpQueue() {
-        let n = 0;
-        while (queue.length > 0 && n < 2) {
-            const [cx, cz, cy] = queue.pop();
-            const c = chunks.get(key(cx, cz));
-            if (c && c.dirty.has(cy)) {
-                c.dirty.delete(cy);
-                rebuildSub(c, cy);
-                n++;
-            }
-        }
-    }
-
     // ---------- Редактирование блока ----------
-    // Перестраивает только субчанк (и соседние, если блок на границе).
-    // Ниже y=0 ставить блоки нельзя.
     window.setBlock = function (x, y, z, id) {
-        if (y < WORLD_BOTTOM) return; // ниже 0 ничего нет
+        x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+        if (y < WORLD_BOTTOM) return;
         const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
         const chunk = chunks.get(key(cx, cz));
         if (!chunk) return;
         const cy = Math.floor(y / SUB);
+        const lx = x - cx * CHUNK, lz = z - cz * CHUNK;
 
         if (id === BLOCK.AIR) {
             const data = chunk.subs.get(cy);
             if (!data) return;
-            const lx = Math.floor(x) - cx * CHUNK, lz = Math.floor(z) - cz * CHUNK;
-            data[subIndex(lx, y, lz)] = BLOCK.AIR;
-            // Если секция стала пустой — удаляем данные, экономим память
+            data[cy * 0 + (y % SUB) * CHUNK * CHUNK + lz * CHUNK + lx] = BLOCK.AIR;
+            // Секция опустела — выкидываем данные из памяти
             let empty = true;
-            for (let i = 0; i < data.length; i++) if (data[i] !== BLOCK.AIR) { empty = false; break; }
+            for (let i = 0; i < data.length; i++) {
+                if (data[i] !== BLOCK.AIR) { empty = false; break; }
+            }
             if (empty) chunk.subs.delete(cy);
         } else {
-            setLocal(chunk, Math.floor(x) - cx * CHUNK, Math.floor(y), Math.floor(z) - cz * CHUNK, id);
+            setLocal(chunk, lx, y, lz, id);
         }
 
-        chunk.dirty.add(cy);
-        queue.push([cx, cz, cy]);
+        // Мгновенная перестройка своего субчанка
+        fastQueue.push([cx, cz, cy, key(cx, cz) + ':' + cy]);
 
-        // Соседние субчанки на границе тоже обновляем (иначе останутся скрытые грани)
-        const lx = Math.floor(x) - cx * CHUNK, lz = Math.floor(z) - cz * CHUNK;
-        if (lx === 0)           pushDirty(cx - 1, cz, cy);
-        if (lx === CHUNK - 1)   pushDirty(cx + 1, cz, cy);
-        if (lz === 0)           pushDirty(cx, cz - 1, cy);
-        if (lz === CHUNK - 1)   pushDirty(cx, cz + 1, cy);
-        if (y % SUB === 0)      pushDirty(cx, cz, cy - 1);
-        if (y % SUB === SUB - 1) pushDirty(cx, cz, cy + 1);
+        // Соседи на границе — в обычную очередь (быстро подстроятся)
+        if (lx === 0)          pushBuild(cx - 1, cz, cy);
+        if (lx === CHUNK - 1)  pushBuild(cx + 1, cz, cy);
+        if (lz === 0)          pushBuild(cx, cz - 1, cy);
+        if (lz === CHUNK - 1)  pushBuild(cx, cz + 1, cy);
+        if (y % SUB === 0)     pushBuild(cx, cz, cy - 1);
+        if (y % SUB === SUB-1) pushBuild(cx, cz, cy + 1);
     };
 
-    window.getBlock = getBlock;
-
-    function pushDirty(cx, cz, cy) {
-        if (cy < WORLD_BOTTOM / SUB) return; // субчанков ниже 0 не существует
-        const c = chunks.get(key(cx, cz));
-        if (c && c.subs.has(cy)) {
-            c.dirty.add(cy);
-            queue.push([cx, cz, cy]);
-        }
-    }
-
     // ---------- Игровой цикл ----------
-    let lastUpdate = 0;
+    let lastTime = 0;
     function tick(time) {
         requestAnimationFrame(tick);
-        const dt = Math.min((time - lastUpdate) / 1000, 0.05);
-        lastUpdate = time;
+        const dt = Math.min((time - lastTime) / 1000, 0.05);
+        lastTime = time;
 
         window.Player.update(dt);
         updateChunks();
-        pumpQueue();
-
+        pumpBuilds();
         if (window.render) window.render();
     }
 
@@ -296,6 +325,6 @@
     // ---------- Публичный интерфейс ----------
     window.Chunks = {
         CHUNK, SUB, RENDER_DIST, SIM_DIST, WORLD_BOTTOM, BLOCK,
-        chunks, getBlock, setBlock: window.setBlock, updateChunks
+        chunks, getBlock, setBlock: window.setBlock
     };
 })();
