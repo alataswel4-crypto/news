@@ -5,7 +5,7 @@
 <title>Оболочка</title>
 </head>
 <body>
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://jsdelivr.net"></script>
 <script>
 window.Game = {};
 
@@ -38,41 +38,65 @@ const bodies = [];
 let rawTerrainTopAt = function(x, z) { return 0; };
 let groundTypeAt = function(x, z) { return 'earth'; };
 
-// ===== Копание / насыпь — единый слой с шагом 1/80 м.е. =====
+// ===== 3D-сетка невидимых кубиков (шаг 1/80 м.е.) =====
 const DIG_CELL = 1 / 80;
-const MAX_DIG = 20;
-const digMap = new Map();
-const digListeners = new Set();
+const BASE_Y = 360;       // Нижняя граница bedrock в м.е.
+const MAX_H_CELLS = 6400; // До 440 м.е. по высоте (6.4 КБ на колонну)
+const VOXEL_AIR = 0;
+const VOXEL_EARTH = 1;
+const VOXEL_SALT = 2;
 
-function getDigDepthAt(x, z) {
-  return digMap.get(Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL)) || 0;
+const voxelColumns = new Map();
+const digListeners = new Set();
+let terrainDirty = false;
+
+function getOrCreateColumn(gx, gz) {
+  const key = gx + "," + gz;
+  let col = voxelColumns.get(key);
+  if (!col) {
+    const data = new Uint8Array(MAX_H_CELLS);
+    const wx = (gx + 0.5) * DIG_CELL;
+    const wz = (gz + 0.5) * DIG_CELL;
+    const topY = rawTerrainTopAt(wx, wz);
+    const topGy = Math.min(MAX_H_CELLS - 1, Math.max(0, Math.round((topY - BASE_Y) / DIG_CELL)));
+    const mat = groundTypeAt(wx, wz) === 'salt' ? VOXEL_SALT : VOXEL_EARTH;
+
+    for (let y = 0; y < topGy; y++) {
+      data[y] = mat;
+    }
+    col = { data, topGy };
+    voxelColumns.set(key, col);
+  }
+  return col;
+}
+
+function recalcColumnTop(col) {
+  for (let y = col.topGy; y >= 0; y--) {
+    if (col.data[y] !== VOXEL_AIR) {
+      col.topGy = y + 1;
+      return;
+    }
+  }
+  col.topGy = 0;
 }
 
 function terrainTopAt(x, z) {
-  return rawTerrainTopAt(x, z) - getDigDepthAt(x, z);
+  const gx = Math.floor(x / DIG_CELL);
+  const gz = Math.floor(z / DIG_CELL);
+  const col = voxelColumns.get(gx + "," + gz);
+  if (!col) return rawTerrainTopAt(x, z);
+  return BASE_Y + col.topGy * DIG_CELL;
 }
 
-function digAt(x, z, radius, depth) {
-  const cells = [];
-  for (let cx = Math.floor((x - radius) / DIG_CELL); cx <= Math.floor((x + radius) / DIG_CELL); cx++) {
-    for (let cz = Math.floor((z - radius) / DIG_CELL); cz <= Math.floor((z + radius) / DIG_CELL); cz++) {
-      const wx = (cx + 0.5) * DIG_CELL;
-      const wz = (cz + 0.5) * DIG_CELL;
-      const dx = wx - x, dz = wz - z;
-      if (dx * dx + dz * dz > radius * radius) continue;
-      const key = cx + "," + cz;
-      const cur = digMap.get(key) || 0;
-      const next = Math.max(-MAX_DIG, Math.min(cur + depth, MAX_DIG));
-      if (next !== cur) { digMap.set(key, next); cells.push(cx, cz); terrainDirty = true; }
-    }
-  }
-  if (cells.length) for (const fn of digListeners) fn(cells);
+function getDigDepthAt(x, z) {
+  const gx = Math.floor(x / DIG_CELL);
+  const gz = Math.floor(z / DIG_CELL);
+  const col = voxelColumns.get(gx + "," + gz);
+  if (!col) return 0;
+  const raw = rawTerrainTopAt(x, z);
+  const cur = BASE_Y + col.topGy * DIG_CELL;
+  return raw - cur;
 }
-
-let terrainDirty = false;
-
-// ===== Насыпь (положенная земля) — тот же слой =====
-const raiseTypeMap = new Map();
 
 function getRaiseHeightAt(x, z) {
   const d = getDigDepthAt(x, z);
@@ -80,30 +104,121 @@ function getRaiseHeightAt(x, z) {
 }
 
 function getRaiseTypeAt(x, z) {
-  return raiseTypeMap.get(Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL)) || null;
+  const gx = Math.floor(x / DIG_CELL);
+  const gz = Math.floor(z / DIG_CELL);
+  const col = voxelColumns.get(gx + "," + gz);
+  if (!col || col.topGy <= 0) return null;
+  const v = col.data[col.topGy - 1];
+  return v === VOXEL_SALT ? 'salt' : v === VOXEL_EARTH ? 'earth' : null;
 }
 
-function raiseAt(x, z, h, type) {
-  const cx = Math.floor(x / DIG_CELL);
-  const cz = Math.floor(z / DIG_CELL);
-  const key = cx + "," + cz;
-  const cur = digMap.get(key) || 0;
-  digMap.set(key, cur - h);
-  if (type) raiseTypeMap.set(key, type);
-  terrainDirty = true;
-}
-
-// Единая функция типа поверхности
 function getGroundTypeAt(x, z) {
-  const key = Math.floor(x / DIG_CELL) + "," + Math.floor(z / DIG_CELL);
-  const rt = raiseTypeMap.get(key);
-  if (rt !== undefined) return rt;
+  const gx = Math.floor(x / DIG_CELL);
+  const gz = Math.floor(z / DIG_CELL);
+  const col = voxelColumns.get(gx + "," + gz);
+  if (col && col.topGy > 0) {
+    return col.data[col.topGy - 1] === VOXEL_SALT ? 'salt' : 'earth';
+  }
   return groundTypeAt(x, z);
 }
 
-// ===== Падающие (шарики) =====
+// Будим кубики, под которыми появилась пустота
+function wakeUnsupportedColumn(gx, gz, startGy, col) {
+  let spawned = 0;
+  for (let y = startGy; y < col.topGy; y++) {
+    const v = col.data[y];
+    if (v !== VOXEL_AIR && (y === 0 || col.data[y - 1] === VOXEL_AIR)) {
+      col.data[y] = VOXEL_AIR;
+      // Чтобы не спавнить тысячи частиц за раз при глубоком подкопе, объединяем визуально, но физически обрушиваем
+      if (spawned < 16) {
+        addCubeBody(
+          (gx + 0.5) * DIG_CELL,
+          BASE_Y + (y + 0.5) * DIG_CELL,
+          (gz + 0.5) * DIG_CELL,
+          DIG_CELL * 12,
+          v === VOXEL_SALT ? 'salt' : 'earth'
+        );
+        spawned++;
+      } else {
+        // Мгновенно опускаем остальные кубики столба на свободную опору внизу
+        let dropY = y;
+        while (dropY > 0 && col.data[dropY - 1] === VOXEL_AIR) dropY--;
+        col.data[dropY] = v;
+      }
+    }
+  }
+  recalcColumnTop(col);
+}
+
+// Копание в 3D-объёме с пробуждением висящих кубиков сверху
+function digAt(x, z, radius, depth, hitY) {
+  const cells = [];
+  const centerY = typeof hitY === 'number' ? hitY : terrainTopAt(x, z);
+  const rCells = Math.ceil(radius / DIG_CELL);
+  const dCells = Math.max(1, Math.round(depth / DIG_CELL));
+
+  const gx0 = Math.floor(x / DIG_CELL);
+  const gz0 = Math.floor(z / DIG_CELL);
+
+  for (let gx = gx0 - rCells; gx <= gx0 + rCells; gx++) {
+    for (let gz = gz0 - rCells; gz <= gz0 + rCells; gz++) {
+      const wx = (gx + 0.5) * DIG_CELL;
+      const wz = (gz + 0.5) * DIG_CELL;
+      const dx = wx - x, dz = wz - z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > radius * radius) continue;
+
+      const col = getOrCreateColumn(gx, gz);
+      const falloff = Math.sqrt(Math.max(0, 1 - distSq / (radius * radius)));
+      const localDig = Math.max(1, Math.round(dCells * falloff));
+
+      const topGy = Math.min(MAX_H_CELLS - 1, Math.round((centerY - BASE_Y) / DIG_CELL));
+      const botGy = Math.max(1, topGy - localDig);
+
+      let modified = false;
+      for (let y = botGy; y <= topGy; y++) {
+        if (col.data[y] !== VOXEL_AIR) {
+          col.data[y] = VOXEL_AIR;
+          modified = true;
+        }
+      }
+
+      if (modified) {
+        wakeUnsupportedColumn(gx, gz, botGy + 1, col);
+        cells.push(gx, gz);
+        terrainDirty = true;
+      }
+    }
+  }
+  if (cells.length) for (const fn of digListeners) fn(cells);
+}
+
+// Насыпь — укладка кубиков в 3D-сетку
+function raiseAt(x, z, h, type) {
+  const gx = Math.floor(x / DIG_CELL);
+  const gz = Math.floor(z / DIG_CELL);
+  const col = getOrCreateColumn(gx, gz);
+  const addCells = Math.max(1, Math.round(h / DIG_CELL));
+  const mat = type === 'salt' ? VOXEL_SALT : VOXEL_EARTH;
+
+  for (let i = 0; i < addCells; i++) {
+    if (col.topGy < MAX_H_CELLS - 1) {
+      col.data[col.topGy] = mat;
+      col.topGy++;
+    }
+  }
+  terrainDirty = true;
+}
+
+// ===== Падающие физические тела (активные кубики) =====
 const cubeBodies = [];
+const MAX_ACTIVE_CUBES = 300;
+
 function addCubeBody(x, y, z, size, type) {
+  if (cubeBodies.length >= MAX_ACTIVE_CUBES) {
+    raiseAt(x, z, size, type);
+    return null;
+  }
   const cb = {
     position: { x, y, z },
     velocity: 0,
