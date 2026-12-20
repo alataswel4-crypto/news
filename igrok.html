@@ -1,0 +1,209 @@
+// ===== player.js =====
+// Игрок: джойстик слева, прыжок справа, камера как в Майнкрафте.
+// Вертикальная ориентация.
+
+(function () {
+    'use strict';
+
+    // ---------- Константы игрока ----------
+    const PLAYER = {
+        height: 1.7,          // высота глаз (М.е.)
+        width: 0.6,           // ширина (М.е.)
+        walkSpeed: 4.3,       // скорость ходьбы (М.е./сек)
+        jumpSpeed: 8.0,       // начальная скорость прыжка (М.е./сек)
+        gravity: 24.0,        // гравитация (М.е./сек²)
+        mouseSens: 0.0035,    // чувствительность поворота камеры
+        joyRadius: 70,        // радиус джойстика в px
+        eyeStart: 40          // стартовая высота (М.е.)
+    };
+
+    // ---------- Состояние игрока ----------
+    const state = {
+        pos: { x: 0.5, y: PLAYER.eyeStart, z: 0.5 }, // позиция глаз
+        vel: { x: 0, y: 0, z: 0 },
+        yaw: 0,               // поворот влево-вправо (рад)
+        pitch: 0,             // наклон вверх-вниз (рад)
+        onGround: false,
+        joystick: { x: 0, y: 0, active: false }
+    };
+
+    // ---------- Управление камерой (вращение) ----------
+    function applyRotation() {
+        state.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, state.pitch));
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = state.yaw;
+        camera.rotation.x = state.pitch;
+        camera.position.set(state.pos.x, state.pos.y, state.pos.z);
+    }
+
+    // ---------- Физика: столкновения ----------
+    // world.js может определить window.isSolid(x, y, z) — проверка блока.
+    function isSolid(x, y, z) {
+        if (typeof window.isSolid === 'function') return window.isSolid(x, y, z);
+        return y < 0; // по умолчанию: твёрдая земля на y=0
+    }
+
+    // Столкновение коробки игрока с миром (по осям отдельно)
+    function collides(px, py, pz) {
+        const hw = PLAYER.width / 2;
+        const feetY = py - PLAYER.height; // низ игрока
+        for (const dx of [-hw, hw]) {
+            for (const dz of [-hw, hw]) {
+                for (const dy of [feetY + 0.05, py - 0.1, py - 0.5]) {
+                    if (isSolid(Math.floor(px + dx), Math.floor(dy), Math.floor(pz + dz))) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // ---------- Обновление игрока ----------
+    function update(dt) {
+        // Движение относительно взгляда
+        let mx = state.joystick.x, mz = state.joystick.y;
+        if (state.joystick.active) {
+            const len = Math.hypot(mx, mz);
+            if (len > 1) { mx /= len; mz /= len; }
+        } else { mx = 0; mz = 0; }
+
+        const sin = Math.sin(state.yaw), cos = Math.cos(state.yaw);
+        const vx = (-mz * sin + mx * cos) * PLAYER.walkSpeed;
+        const vz = (-mz * cos - mx * sin) * PLAYER.walkSpeed;
+        state.vel.x = vx;
+        state.vel.z = vz;
+
+        // Гравитация
+        state.vel.y -= PLAYER.gravity * dt;
+
+        // Перемещение по осям с проверкой столкновений
+        const move = (axis, amount) => {
+            if (amount === 0) return;
+            const old = state.pos[axis];
+            state.pos[axis] += amount;
+            if (collides(state.pos.x, state.pos.y, state.pos.z)) {
+                state.pos[axis] = old;
+                if (axis === 'y') {
+                    if (state.vel.y < 0) state.onGround = true;
+                    state.vel.y = 0;
+                }
+            }
+        };
+        move('x', state.vel.x * dt);
+        move('z', state.vel.z * dt);
+        move('y', state.vel.y * dt);
+
+        // Если стоим — проверяем землю под собой
+        if (!collides(state.pos.x, state.pos.y - 0.05, state.pos.z)) {
+            state.onGround = false;
+        }
+
+        applyRotation();
+    }
+
+    // Прыжок
+    function jump() {
+        if (state.onGround) {
+            state.vel.y = PLAYER.jumpSpeed;
+            state.onGround = false;
+        }
+    }
+
+    // ---------- UI: джойстик слева ----------
+    const joyZone = document.createElement('div');
+    joyZone.style.cssText = 'position:fixed;left:0;bottom:0;width:45vw;height:45vh;z-index:100;touch-action:none;';
+    document.body.appendChild(joyZone);
+
+    const joyBase = document.createElement('div');
+    joyBase.style.cssText = 'position:absolute;width:120px;height:120px;border-radius:50%;' +
+        'background:rgba(255,255,255,0.15);border:2px solid rgba(255,255,255,0.4);' +
+        'left:30px;bottom:40px;pointer-events:none;';
+    joyZone.appendChild(joyBase);
+
+    const joyStick = document.createElement('div');
+    joyStick.style.cssText = 'position:absolute;width:54px;height:54px;border-radius:50%;' +
+        'background:rgba(255,255,255,0.55);left:63px;bottom:73px;pointer-events:none;';
+    joyBase.appendChild(joyStick);
+
+    let joyId = null;
+    function joyUpdate(touch) {
+        const r = joyBase.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        let dx = touch.clientX - cx, dy = touch.clientY - cy;
+        const dist = Math.hypot(dx, dy), max = PLAYER.joyRadius;
+        if (dist > max) { dx = dx / dist * max; dy = dy / dist * max; }
+        joyStick.style.left = (63 + dx) + 'px';
+        joyStick.style.bottom = (73 - dy) + 'px';
+        state.joystick.x = dx / max;
+        state.joystick.y = dy / max;
+        state.joystick.active = true;
+    }
+    function joyEnd() {
+        joyId = null;
+        joyStick.style.left = '63px';
+        joyStick.style.bottom = '73px';
+        state.joystick.x = 0;
+        state.joystick.y = 0;
+        state.joystick.active = false;
+    }
+
+    joyZone.addEventListener('touchstart', e => {
+        e.preventDefault();
+        if (joyId === null) {
+            joyId = e.changedTouches[0].identifier;
+            joyUpdate(e.changedTouches[0]);
+        }
+    }, { passive: false });
+    joyZone.addEventListener('touchmove', e => {
+        e.preventDefault();
+        for (const t of e.changedTouches) if (t.identifier === joyId) joyUpdate(t);
+    }, { passive: false });
+    joyZone.addEventListener('touchend', e => {
+        for (const t of e.changedTouches) if (t.identifier === joyId) joyEnd();
+    });
+
+    // ---------- UI: кнопка прыжка справа ----------
+    const jumpBtn = document.createElement('div');
+    jumpBtn.style.cssText = 'position:fixed;right:30px;bottom:60px;width:90px;height:90px;' +
+        'border-radius:50%;background:rgba(255,255,255,0.25);border:2px solid rgba(255,255,255,0.5);' +
+        'z-index:100;display:flex;align-items:center;justify-content:center;' +
+        'font-size:36px;color:#fff;user-select:none;touch-action:none;';
+    jumpBtn.textContent = '⬆';
+    document.body.appendChild(jumpBtn);
+    jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
+
+    // ---------- Поворот камеры: свайп по остальной части экрана ----------
+    let lookId = null, lookX = 0, lookY = 0;
+
+    document.addEventListener('touchstart', e => {
+        for (const t of e.changedTouches) {
+            if (lookId === null && !joyZone.contains(e.target) && e.target !== jumpBtn) {
+                lookId = t.identifier;
+                lookX = t.clientX;
+                lookY = t.clientY;
+            }
+        }
+    }, { passive: true });
+    document.addEventListener('touchmove', e => {
+        for (const t of e.changedTouches) {
+            if (t.identifier === lookId) {
+                state.yaw -= (t.clientX - lookX) * PLAYER.mouseSens;
+                state.pitch -= (t.clientY - lookY) * PLAYER.mouseSens;
+                applyRotation();
+                lookX = t.clientX;
+                lookY = t.clientY;
+            }
+        }
+    }, { passive: true });
+    document.addEventListener('touchend', e => {
+        for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null;
+    });
+
+    // ---------- Публичный интерфейс ----------
+    window.Player = {
+        state,
+        update,
+        jump,
+        applyRotation,
+        constants: PLAYER
+    };
+})();
