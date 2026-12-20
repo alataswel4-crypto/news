@@ -1,24 +1,4 @@
-/* ===== ИГРОК + СЦЕНА ===== */
-/* three.js подключается в главном файле (game.html) обычным тегом <script>. */
-
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb);
-scene.fog = new THREE.Fog(0x87ceeb, 120, 400);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 500);
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-document.body.appendChild(renderer.domElement);
-scene.add(new THREE.DirectionalLight(0xffffff, 1));
-scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-window.scene = scene;
-window.BlockMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
-window.render = () => renderer.render(scene, camera);
-addEventListener('resize', () => {
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
-});
+/* ===== ИГРОК ===== */
 
 const PLAYER = {
     height: 1.7, width: 0.6, walkSpeed: 4.3, jumpSpeed: 8, gravity: 24,
@@ -31,21 +11,13 @@ const S = {
     joystick: { x: 0, y: 0, active: false }
 };
 
-function applyRotation() {
-    S.pitch = Math.max(-1.56, Math.min(1.56, S.pitch));
-    camera.rotation.order = 'YXZ';
-    camera.rotation.y = S.yaw;
-    camera.rotation.x = S.pitch;
-    camera.position.set(S.pos.x, S.pos.y, S.pos.z);
-}
-
-/* столкновение коробки игрока с миром */
+/* столкновение коробки игрока с миром (мир отвечает через window.isSolid) */
 function collides(px, py, pz) {
     const hw = PLAYER.width / 2, feet = py - PLAYER.height;
     for (const dx of [-hw, hw])
         for (const dz of [-hw, hw])
             for (const dy of [feet + 0.05, py - 0.1, py - 0.5])
-                if (isSolid(px + dx, dy, pz + dz)) return true;
+                if (window.isSolid(px + dx, dy, pz + dz)) return true;
     return false;
 }
 
@@ -70,7 +42,6 @@ function updatePlayer(dt) {
     move('z', S.vel.z * dt);
     move('y', S.vel.y * dt);
     if (!collides(S.pos.x, S.pos.y - 0.05, S.pos.z)) S.onGround = false;
-    applyRotation();
 }
 
 function jump() { if (S.onGround) { S.vel.y = PLAYER.jumpSpeed; S.onGround = false; } }
@@ -83,7 +54,7 @@ const joyBase = document.createElement('div');
 joyBase.style.cssText = 'position:absolute;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.15);border:2px solid rgba(255,255,255,.4);left:30px;bottom:40px;pointer-events:none;';
 joy.appendChild(joyBase);
 const stick = document.createElement('div');
-stick.style.cssText = 'position:absolute;width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.55);left:63px;bottom:73px;pointer-events:none;';
+stick.style.cssText = 'position:absolute;width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.55);left:33px;bottom:33px;pointer-events:none;';
 joyBase.appendChild(stick);
 
 let joyId = null;
@@ -92,13 +63,13 @@ function joyMove(t) {
     let dx = t.clientX - (r.left + r.width / 2), dy = t.clientY - (r.top + r.height / 2);
     const d = Math.hypot(dx, dy), m = PLAYER.joyRadius;
     if (d > m) { dx = dx / d * m; dy = dy / d * m; }
-    stick.style.left = (63 + dx) + 'px';
-    stick.style.bottom = (73 - dy) + 'px';
+    stick.style.left = (33 + dx) + 'px';
+    stick.style.bottom = (33 - dy) + 'px';
     S.joystick.x = dx / m; S.joystick.y = dy / m; S.joystick.active = true;
 }
 function joyEnd() {
     joyId = null;
-    stick.style.left = '63px'; stick.style.bottom = '73px';
+    stick.style.left = '33px'; stick.style.bottom = '33px';
     S.joystick.x = 0; S.joystick.y = 0; S.joystick.active = false;
 }
 joy.addEventListener('touchstart', e => {
@@ -120,7 +91,7 @@ jb.textContent = '⬆';
 document.body.appendChild(jb);
 jb.addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
 
-/* ---------- камера свайпом ---------- */
+/* ---------- поворот взгляда свайпом ---------- */
 let lookId = null, lx = 0, ly = 0;
 document.addEventListener('touchstart', e => {
     for (const t of e.changedTouches)
