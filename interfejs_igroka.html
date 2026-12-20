@@ -105,7 +105,6 @@ function initInterface() {
   const Game = window.Game;
   const { camera, renderer, scene, addBody } = Game;
 
-  // ===== Тело игрока =====
   const body = {
     position: { x: 500, y: 500, z: 500 },
     velocity: 0
@@ -114,7 +113,6 @@ function initInterface() {
 
   const EYE_HEIGHT = 1.6;
 
-  // ===== Прыжок =====
   function doJump() {
     const top = Game.getTerrainTopAt(body.position.x, body.position.z);
     if (body.position.y <= top + 0.1) {
@@ -137,7 +135,6 @@ function initInterface() {
   jumpBtn.addEventListener('pointerup', endJump);
   jumpBtn.addEventListener('pointercancel', endJump);
 
-  // ===== Джойстик =====
   const base = document.getElementById('joystick-base');
   const knob = document.getElementById('joystick-knob');
   const BASE_R = 70, KNOB_R = 30, MAX_DIST = BASE_R - KNOB_R;
@@ -183,8 +180,7 @@ function initInterface() {
   base.addEventListener('pointerup', endJoy);
   base.addEventListener('pointercancel', endJoy);
 
-  // ===== Инвентарь: 4 слота, 1 слот = 2 кучки =====
-  // slot = { type: null | 'earth' | 'salt' | 'mixed', piles: [{earth, salt}, ...] }
+  // ===== Инвентарь =====
   const slots = [];
   for (let i = 0; i < 4; i++) slots.push({ type: null, piles: [] });
   let selectedSlot = null;
@@ -199,7 +195,6 @@ function initInterface() {
       const ctx = c.getContext('2d');
       const w = c.width, h = c.height;
       ctx.clearRect(0, 0, w, h);
-
       const piles = slots[i].piles;
       if (piles.length > 0) {
         let te = 0, ts = 0;
@@ -214,21 +209,18 @@ function initInterface() {
       } else {
         slotCounters[i].textContent = '';
       }
-
       if (selectedSlot === i) slotEls[i].classList.add('selected');
       else slotEls[i].classList.remove('selected');
     }
   }
   drawSlots();
 
-  // Тип партии по количеству кубиков
   function batchType(earthN, saltN) {
     if (earthN > 0 && saltN === 0) return 'earth';
     if (saltN > 0 && earthN === 0) return 'salt';
     return 'mixed';
   }
 
-  // Положить партию в слот. Возвращает true, если поместилось.
   function depositBatch(earthN, saltN) {
     const type = batchType(earthN, saltN);
     let slot = slots.find(s => s.type === type && s.piles.length < 2);
@@ -240,17 +232,105 @@ function initInterface() {
     return true;
   }
 
-  // ===== Добыча =====
-  const MINE_MIN = 60, MINE_MAX = 90;
+  // ===== Кубики: геометрия и материалы =====
   const CUBE_SIZE = 0.3;
-  const SCATTER_R = 2.5;
-  const PICKUP_CAP = 240;
-  const PICKUP_LIFE = 2.5;
 
   const cubeGeo = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
+
+  // Кубики добычи (всасываются) — простые цвета
   const earthMat = new THREE.MeshBasicMaterial({ color: 0x8a5a2b });
   const saltMat  = new THREE.MeshBasicMaterial({ color: 0xf2f6fa });
+
+  // Кубики в мире (поставленные/откинутые) — покрыты плёнкой (шумовой текстурой), как мир
+  function makeFoilMaterial(baseHex) {
+    const mat = new THREE.MeshLambertMaterial({ color: baseHex });
+    if (Game.grainTexture) {
+      const tex = Game.grainTexture.clone();
+      tex.needsUpdate = true;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(4, 4);
+      mat.map = tex;
+    }
+    return mat;
+  }
+  const earthFoilMat = makeFoilMaterial(0x8a5a2b);
+  const saltFoilMat  = makeFoilMaterial(0xf2f6fa);
+
+  // ===== Кубики в мире (падают, остаются) =====
+  const placedCubes = [];
+
+  function addPlacedCube(mesh, initialVel) {
+    mesh.userData.placed = {
+      pos: mesh.position.clone(),
+      vel: initialVel ? initialVel.clone() : new THREE.Vector3(0, 0, 0),
+      resting: false
+    };
+    placedCubes.push(mesh);
+  }
+
+  function updatePlacedCubes(dt) {
+    for (const m of placedCubes) {
+      const p = m.userData.placed;
+      if (p.resting) continue;
+      p.vel.y -= Game.G * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      const top = Game.getTerrainTopAt(p.pos.x, p.pos.z) + CUBE_SIZE / 2;
+      if (p.pos.y <= top) {
+        p.pos.y = top;
+        p.vel.set(0, 0, 0);
+        p.resting = true;
+      }
+      m.position.copy(p.pos);
+    }
+  }
+
+  // ===== Кубики добычи (всасываются) =====
+  const PICKUP_CAP = 240;
+  const PICKUP_LIFE = 2.5;
   const pickups = [];
+
+  function updatePickups(dt) {
+    for (let i = pickups.length - 1; i >= 0; i--) {
+      const m = pickups[i];
+      const p = m.userData.pickup;
+      p.age += dt;
+
+      if (!p.sucked) {
+        p.vel.y -= Game.G * dt;
+        p.pos.addScaledVector(p.vel, dt);
+        const top = Game.getTerrainTopAt(p.pos.x, p.pos.z) + CUBE_SIZE / 2;
+        if (p.pos.y < top) {
+          p.pos.y = top;
+          p.vel.y = Math.abs(p.vel.y) * 0.3;
+          p.vel.x *= 0.7;
+          p.vel.z *= 0.7;
+        }
+        if (p.age > 0.5) p.sucked = true;
+      } else {
+        const dx = camera.position.x - p.pos.x;
+        const dy = camera.position.y - p.pos.y;
+        const dz = camera.position.z - p.pos.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (dist < 1) { scene.remove(m); pickups.splice(i, 1); continue; }
+        const step = Math.min(14 * dt, dist);
+        p.pos.x += dx / dist * step;
+        p.pos.y += dy / dist * step;
+        p.pos.z += dz / dist * step;
+        m.rotation.y += dt * 8;
+      }
+
+      m.position.copy(p.pos);
+
+      if (p.age > PICKUP_LIFE) {
+        scene.remove(m);
+        pickups.splice(i, 1);
+      }
+    }
+  }
+
+  const MINE_MIN = 60, MINE_MAX = 90;
+  const SCATTER_R = 2.5;
 
   function raycastWorld(clientX, clientY) {
     const ndcX = (clientX / innerWidth) * 2 - 1;
@@ -259,7 +339,7 @@ function initInterface() {
     raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
 
     const meshes = [];
-    scene.traverse(o => { if (o.isMesh && !o.userData.pickup) meshes.push(o); });
+    scene.traverse(o => { if (o.isMesh && !o.userData.pickup && !o.userData.placed) meshes.push(o); });
     const hits = raycaster.intersectObjects(meshes, false);
     if (hits.length > 0) return hits[0].point;
 
@@ -296,37 +376,35 @@ function initInterface() {
     const behindZ = body.position.z + Math.cos(yaw) * 2;
 
     for (const cd of cubeData) {
-      const top = Game.getTerrainTopAt(cd.x, cd.z);
-      let startPos;
       if (deposited) {
-        startPos = new THREE.Vector3(
-          cd.x,
-          top + CUBE_SIZE / 2 + 0.2 + Math.random() * 1.5,
-          cd.z
-        );
+        // Кубики добычи — всасываются к игроку (обычные)
+        const top = Game.getTerrainTopAt(cd.x, cd.z);
+        const mesh = new THREE.Mesh(cubeGeo, cd.type === 'salt' ? saltMat : earthMat);
+        mesh.userData.pickup = {
+          pos: new THREE.Vector3(cd.x, top + CUBE_SIZE / 2 + 0.2 + Math.random() * 1.5, cd.z),
+          vel: new THREE.Vector3((Math.random() - 0.5) * 3, 2 + Math.random() * 3, (Math.random() - 0.5) * 3),
+          age: 0,
+          sucked: false
+        };
+        mesh.position.copy(mesh.userData.pickup.pos);
+        scene.add(mesh);
+        pickups.push(mesh);
       } else {
-        startPos = new THREE.Vector3(
+        // Слоты полны — кубики откидываются за игрока (тела с плёнкой, падают)
+        const mesh = new THREE.Mesh(cubeGeo, cd.type === 'salt' ? saltFoilMat : earthFoilMat);
+        mesh.position.set(
           behindX + (Math.random() - 0.5) * 0.8,
           body.position.y + 1 + Math.random() * 0.5,
           behindZ + (Math.random() - 0.5) * 0.8
         );
+        const vel = new THREE.Vector3(
+          (Math.random() - 0.5) * 2,
+          (Math.random() - 0.5) * 2,
+          (Math.random() - 0.5) * 2
+        );
+        scene.add(mesh);
+        addPlacedCube(mesh, vel);
       }
-
-      const mesh = new THREE.Mesh(cubeGeo, cd.type === 'salt' ? saltMat : earthMat);
-      mesh.userData.pickup = {
-        pos: startPos.clone(),
-        vel: new THREE.Vector3(
-          (Math.random() - 0.5) * 3,
-          deposited ? 2 + Math.random() * 3 : (Math.random() - 0.5) * 2,
-          (Math.random() - 0.5) * 3
-        ),
-        age: 0,
-        sucked: false,
-        dropped: !deposited
-      };
-      mesh.position.copy(mesh.userData.pickup.pos);
-      scene.add(mesh);
-      pickups.push(mesh);
     }
 
     while (pickups.length > PICKUP_CAP) {
@@ -338,7 +416,6 @@ function initInterface() {
     }
   }
 
-  // ===== Размещение =====
   function placeAt(clientX, clientY) {
     if (selectedSlot === null) return;
     const slot = slots[selectedSlot];
@@ -368,65 +445,16 @@ function initInterface() {
       for (let iz = 0; iz < side && idx < total; iz++) {
         for (let iy = 0; iy < side && idx < total; iy++) {
           const type = cubes[idx];
-          const mesh = new THREE.Mesh(cubeGeo, type === 'salt' ? saltMat : earthMat);
+          const mesh = new THREE.Mesh(cubeGeo, type === 'salt' ? saltFoilMat : earthFoilMat);
           mesh.position.set(
             hit.x + (ix - side / 2 + 0.5) * CUBE_SIZE,
             hit.y + (iy + 0.5) * CUBE_SIZE,
             hit.z + (iz - side / 2 + 0.5) * CUBE_SIZE
           );
-          mesh.userData.placed = true;
           scene.add(mesh);
+          addPlacedCube(mesh);
           idx++;
         }
-      }
-    }
-  }
-
-  function updatePickups(dt) {
-    for (let i = pickups.length - 1; i >= 0; i--) {
-      const m = pickups[i];
-      const p = m.userData.pickup;
-      p.age += dt;
-
-      if (p.dropped) {
-        p.vel.y -= Game.G * dt;
-        p.pos.addScaledVector(p.vel, dt);
-        const top = Game.getTerrainTopAt(p.pos.x, p.pos.z) + CUBE_SIZE / 2;
-        if (p.pos.y < top) {
-          p.pos.y = top;
-          p.vel.y = 0;
-          p.vel.x *= 0.5;
-          p.vel.z *= 0.5;
-        }
-      } else if (!p.sucked) {
-        p.vel.y -= Game.G * dt;
-        p.pos.addScaledVector(p.vel, dt);
-        const top = Game.getTerrainTopAt(p.pos.x, p.pos.z) + CUBE_SIZE / 2;
-        if (p.pos.y < top) {
-          p.pos.y = top;
-          p.vel.y = Math.abs(p.vel.y) * 0.3;
-          p.vel.x *= 0.7;
-          p.vel.z *= 0.7;
-        }
-        if (p.age > 0.5) p.sucked = true;
-      } else {
-        const dx = camera.position.x - p.pos.x;
-        const dy = camera.position.y - p.pos.y;
-        const dz = camera.position.z - p.pos.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (dist < 1) { scene.remove(m); pickups.splice(i, 1); continue; }
-        const step = Math.min(14 * dt, dist);
-        p.pos.x += dx / dist * step;
-        p.pos.y += dy / dist * step;
-        p.pos.z += dz / dist * step;
-        m.rotation.y += dt * 8;
-      }
-
-      m.position.copy(p.pos);
-
-      if (p.age > PICKUP_LIFE) {
-        scene.remove(m);
-        pickups.splice(i, 1);
       }
     }
   }
@@ -471,7 +499,6 @@ function initInterface() {
   renderer.domElement.addEventListener('pointerup', endLook);
   renderer.domElement.addEventListener('pointercancel', endLook);
 
-  // ===== Клик по слоту =====
   slotEls.forEach((el, i) => {
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -487,7 +514,6 @@ function initInterface() {
     });
   });
 
-  // ===== Клавиатура =====
   const keys = {};
   addEventListener('keydown', (e) => {
     keys[e.code] = true;
@@ -497,7 +523,6 @@ function initInterface() {
 
   const RUN_SPEED = 6;
 
-  // ===== Хук оболочки =====
   window.onGameFrame = function (dt) {
     knobPos.x += (joyTarget.x - knobPos.x) * Math.min(1, dt * 12);
     knobPos.y += (joyTarget.y - knobPos.y) * Math.min(1, dt * 12);
@@ -545,6 +570,7 @@ function initInterface() {
     );
 
     updatePickups(dt);
+    updatePlacedCubes(dt);
   };
 }
 </script>
