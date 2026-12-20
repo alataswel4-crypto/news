@@ -95,4 +95,6 @@ window.setBlock = function (x, y, z, id) {
     }
 };
 
-window.Chunks = { CHUNK, SUB, RENDER_DIST, SIM_DIST, WORLD_BOTTOM, BLOCK, chunks, updateChunks, unloadFar, setBlock: window.setBlock };
+/* setBlock в Chunks идёт через window.setBlock — чтобы обёртка zemla.js
+   (полотно + падение кубиков) срабатывала при любой правке */
+window.Chunks = { CHUNK, SUB, RENDER_DIST, SIM_DIST, WORLD_BOTTOM, BLOCK, chunks, updateChunks, unloadFar, setBlock: (x, y, z, id) => window.setBlock(x, y, z, id) };
