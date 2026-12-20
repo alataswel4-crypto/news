@@ -12,7 +12,7 @@
       Math.sin(x * 0.11 + z * 0.09) * 3.5;
   }
 
-  // Высота с привязкой к невидимым кубикам 1/80 м.е.
+  // Начальная высота с привязкой к сетке кубиков 1/80 м.е.
   function getCubeTopAt(x, z) {
     return Math.round(getSmoothHeightAt(x, z) / CUBE) * CUBE;
   }
@@ -36,12 +36,12 @@
   Game.getCubeTopAt = getCubeTopAt;
   Game.isSaltAt = isSaltAt;
 
-  // Физика игрока опирается на невидимые кубики 1/80 м.е.
+  // Передаём формулу начального рельефа для генерации 3D-колонн кубиков
   Game.setTerrainTopAt(function(x, z) {
     return getCubeTopAt(x, z);
   });
 
-  // Сообщаем системе добычи, где находится соль, а где земля
+  // Передаём генератор типа породы (соль или земля)
   if (typeof Game.setGroundTypeAt === 'function') {
     Game.setGroundTypeAt(function(x, z) {
       return isSaltAt(x, z) ? 'salt' : 'earth';
