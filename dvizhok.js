@@ -1,5 +1,5 @@
 // === ДВИЖОК: управление игроком (dvizhok.js) ===
-// Подключать ПОСЛЕДНИМ: после chunk.js и zemla.js
+// Подключать ПОСЛЕДНИМ: ему нужен готовый Kubiki из zemla.js
 (function () {
   const scene = document.querySelector('a-scene');
   if (!scene) return;
@@ -12,18 +12,23 @@
   const GROUND_Y = 600;  // запасной пол, пока zemla.js не подключён
   const isTouch = 'ontouchstart' in window;
 
-  // ---------- Риг: контейнер игрока + камера ----------
+  // ---------- Риг и камера ----------
   const rig = document.createElement('a-entity');
   rig.setAttribute('position', '0 ' + (window.Kubiki ? Kubiki.floorY(0, 0) : GROUND_Y) + ' 0');
   scene.appendChild(rig);
 
   const cam = document.createElement('a-entity');
-  cam.setAttribute('camera', '');
-  // На телефоне обзор делает наш свайп по правой половине экрана:
-  // штатный look-controls конфликтовал бы с ним и дёргал камеру
+  // active: true — наша камера становится главной,
+  // иначе A-Frame продолжает рисовать со своей служебной камеры на y = 0
+  cam.setAttribute('camera', 'active: true');
   cam.setAttribute('look-controls', isTouch ? 'enabled: false' : '');
   cam.setAttribute('position', '0 1.6 0'); // локальная высота глаз: +1.6 к ригу, БЕЗ GROUND_Y
   rig.appendChild(cam);
+
+  // Служебную камеру A-Frame, если она успела появиться, убираем —
+  // чтобы видом точно управлял наш риг
+  const def = scene.querySelector('[data-aframe-default-camera]');
+  if (def) def.parentNode.removeChild(def);
 
   // ---------- Состояние ----------
   let vy = 0;
@@ -147,7 +152,7 @@
     if (!window.Kubiki || Kubiki.floorY(nx, p.z) <= fy + STEP) p.x = nx;
     if (!window.Kubiki || Kubiki.floorY(p.x, nz) <= fy + STEP) p.z = nz;
 
-    // физика: падение на ткань кубиков, пол берётся из рельефа
+    // физика: пол берётся из рельефа Kubiki
     if (p.y > fy || vy !== 0) {
       p.y += vy * dt;
       vy -= GRAVITY * dt;
