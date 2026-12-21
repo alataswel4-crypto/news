@@ -1,113 +1,136 @@
-/* ===== ИГРОК ===== */
+// igrok.js — джойстик слева, кнопка прыжка справа, поворот камеры как в Minecraft
+(function () {
+  // ===== Настройки =====
+  const SPEED = 10;     // скорость движения, м.е./с
+  const JUMP_V = 9;     // начальная скорость прыжка
+  const GRAVITY = 25;   // гравитация
+  const EYE = 1.7;      // высота глаз над землёй
+  const SENS = 0.004;   // чувствительность поворота камеры
 
-const PLAYER = {
-    height: 1.7, width: 0.6, walkSpeed: 4.3, jumpSpeed: 8, gravity: 24,
-    lookSens: 0.0035, joyRadius: 70, eyeStart: 40
-};
-const S = {
-    pos: { x: 0.5, y: PLAYER.eyeStart, z: 0.5 },
-    vel: { x: 0, y: 0, z: 0 },
-    yaw: 0, pitch: 0, onGround: false,
-    joystick: { x: 0, y: 0, active: false }
-};
+  camera.rotation.order = 'YXZ';
+  camera.rotation.set(0, 0, 0);
+  camera.position.y = EYE;
 
-/* столкновение коробки игрока с миром (мир отвечает через window.isSolid) */
-function collides(px, py, pz) {
-    const hw = PLAYER.width / 2, feet = py - PLAYER.height;
-    for (const dx of [-hw, hw])
-        for (const dz of [-hw, hw])
-            for (const dy of [feet + 0.05, py - 0.1, py - 0.5])
-                if (window.isSolid(px + dx, dy, pz + dz)) return true;
-    return false;
-}
+  let yaw = 0;          // горизонтальный поворот камеры
+  let vy = 0;           // вертикальная скорость
+  let onGround = true;
 
-function updatePlayer(dt) {
-    let mx = S.joystick.x, mz = S.joystick.y;
-    if (!S.joystick.active) { mx = 0; mz = 0; }
-    else { const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; } }
-    const sin = Math.sin(S.yaw), cos = Math.cos(S.yaw);
-    S.vel.x = (-mz * sin + mx * cos) * PLAYER.walkSpeed;
-    S.vel.z = (-mz * cos - mx * sin) * PLAYER.walkSpeed;
-    S.vel.y -= PLAYER.gravity * dt;
-    const move = (axis, amt) => {
-        if (!amt) return;
-        const old = S.pos[axis];
-        S.pos[axis] += amt;
-        if (collides(S.pos.x, S.pos.y, S.pos.z)) {
-            S.pos[axis] = old;
-            if (axis === 'y') { if (S.vel.y < 0) S.onGround = true; S.vel.y = 0; }
-        }
-    };
-    move('x', S.vel.x * dt);
-    move('z', S.vel.z * dt);
-    move('y', S.vel.y * dt);
-    if (!collides(S.pos.x, S.pos.y - 0.05, S.pos.z)) S.onGround = false;
-}
+  document.body.style.touchAction = 'none';
 
-function jump() { if (S.onGround) { S.vel.y = PLAYER.jumpSpeed; S.onGround = false; } }
+  // ===== Джойстик (слева) =====
+  const joyBase = document.createElement('div');
+  joyBase.style.cssText = 'position:fixed;width:120px;height:120px;border-radius:50%;' +
+    'border:2px solid rgba(128,128,128,0.6);display:none;pointer-events:none;z-index:10;';
+  const joyKnob = document.createElement('div');
+  joyKnob.style.cssText = 'position:absolute;width:50px;height:50px;border-radius:50%;' +
+    'background:rgba(128,128,128,0.5);left:35px;top:35px;';
+  joyBase.appendChild(joyKnob);
+  document.body.appendChild(joyBase);
 
-/* ---------- джойстик слева ---------- */
-const joy = document.createElement('div');
-joy.style.cssText = 'position:fixed;left:0;bottom:0;width:45vw;height:45vh;z-index:100;touch-action:none;';
-document.body.appendChild(joy);
-const joyBase = document.createElement('div');
-joyBase.style.cssText = 'position:absolute;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.15);border:2px solid rgba(255,255,255,.4);left:30px;bottom:40px;pointer-events:none;';
-joy.appendChild(joyBase);
-const stick = document.createElement('div');
-stick.style.cssText = 'position:absolute;width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.55);left:33px;bottom:33px;pointer-events:none;';
-joyBase.appendChild(stick);
+  const joyVec = { x: 0, y: 0 }; // x — вправо, y — вперёд (в долях от 1)
+  let joyId = null, joyCX = 0, joyCY = 0;
+  const JOY_R = 50;
 
-let joyId = null;
-function joyMove(t) {
-    const r = joyBase.getBoundingClientRect();
-    let dx = t.clientX - (r.left + r.width / 2), dy = t.clientY - (r.top + r.height / 2);
-    const d = Math.hypot(dx, dy), m = PLAYER.joyRadius;
-    if (d > m) { dx = dx / d * m; dy = dy / d * m; }
-    stick.style.left = (33 + dx) + 'px';
-    stick.style.bottom = (33 - dy) + 'px';
-    S.joystick.x = dx / m; S.joystick.y = dy / m; S.joystick.active = true;
-}
-function joyEnd() {
-    joyId = null;
-    stick.style.left = '33px'; stick.style.bottom = '33px';
-    S.joystick.x = 0; S.joystick.y = 0; S.joystick.active = false;
-}
-joy.addEventListener('touchstart', e => {
-    e.preventDefault();
-    if (joyId === null) { joyId = e.changedTouches[0].identifier; joyMove(e.changedTouches[0]); }
-}, { passive: false });
-joy.addEventListener('touchmove', e => {
-    e.preventDefault();
-    for (const t of e.changedTouches) if (t.identifier === joyId) joyMove(t);
-}, { passive: false });
-joy.addEventListener('touchend', e => {
-    for (const t of e.changedTouches) if (t.identifier === joyId) joyEnd();
-});
+  // ===== Кнопка прыжка (справа) =====
+  const jumpBtn = document.createElement('div');
+  jumpBtn.textContent = '↑';
+  jumpBtn.style.cssText = 'position:fixed;right:30px;bottom:40px;width:80px;height:80px;' +
+    'border-radius:50%;border:2px solid rgba(128,128,128,0.6);background:rgba(128,128,128,0.3);' +
+    'display:flex;align-items:center;justify-content:center;font-size:32px;color:gray;' +
+    'z-index:10;user-select:none;-webkit-user-select:none;';
+  document.body.appendChild(jumpBtn);
 
-/* ---------- кнопка прыжка справа ---------- */
-const jb = document.createElement('div');
-jb.style.cssText = 'position:fixed;right:30px;bottom:60px;width:90px;height:90px;border-radius:50%;background:rgba(255,255,255,.25);border:2px solid rgba(255,255,255,.5);z-index:100;display:flex;align-items:center;justify-content:center;font-size:36px;color:#fff;user-select:none;touch-action:none;';
-jb.textContent = '⬆';
-document.body.appendChild(jb);
-jb.addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
-
-/* ---------- поворот взгляда свайпом ---------- */
-let lookId = null, lx = 0, ly = 0;
-document.addEventListener('touchstart', e => {
-    for (const t of e.changedTouches)
-        if (lookId === null && !joy.contains(t.target) && t.target !== jb) {
-            lookId = t.identifier; lx = t.clientX; ly = t.clientY;
-        }
-}, { passive: true });
-document.addEventListener('touchmove', e => {
-    for (const t of e.changedTouches) if (t.identifier === lookId) {
-        S.yaw -= (t.clientX - lx) * PLAYER.lookSens;
-        S.pitch -= (t.clientY - ly) * PLAYER.lookSens;
-        lx = t.clientX; ly = t.clientY;
+  function doJump() {
+    if (onGround) {
+      vy = JUMP_V;
+      onGround = false;
     }
-}, { passive: true });
-document.addEventListener('touchend', e => {
-    for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null;
-});
+  }
+  jumpBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    doJump();
+  });
 
-window.Player = { state: S, update: updatePlayer, jump, constants: PLAYER };
+  // ===== Ввод: касания и мышь =====
+  let lookId = null, lookX = 0;
+
+  window.addEventListener('pointerdown', (e) => {
+    if (e.target === jumpBtn) return;
+    if (e.clientX < window.innerWidth * 0.45 && joyId === null) {
+      // левая зона — джойстик
+      joyId = e.pointerId;
+      joyCX = e.clientX;
+      joyCY = e.clientY;
+      joyBase.style.display = 'block';
+      joyBase.style.left = (joyCX - 60) + 'px';
+      joyBase.style.top = (joyCY - 60) + 'px';
+      joyKnob.style.left = '35px';
+      joyKnob.style.top = '35px';
+    } else if (lookId === null) {
+      // правая зона — поворот камеры
+      lookId = e.pointerId;
+      lookX = e.clientX;
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerId === joyId) {
+      let dx = e.clientX - joyCX;
+      let dy = e.clientY - joyCY;
+      const len = Math.hypot(dx, dy);
+      if (len > JOY_R) {
+        dx = dx / len * JOY_R;
+        dy = dy / len * JOY_R;
+      }
+      joyKnob.style.left = (35 + dx) + 'px';
+      joyKnob.style.top = (35 + dy) + 'px';
+      joyVec.x = dx / JOY_R;
+      joyVec.y = -dy / JOY_R; // вверх на экране = вперёд
+    } else if (e.pointerId === lookId) {
+      yaw -= (e.clientX - lookX) * SENS; // как в майнкрафте: тянешь вправо — камера вправо
+      lookX = e.clientX;
+    }
+  });
+
+  function releasePointer(e) {
+    if (e.pointerId === joyId) {
+      joyId = null;
+      joyVec.x = 0;
+      joyVec.y = 0;
+      joyBase.style.display = 'none';
+    }
+    if (e.pointerId === lookId) lookId = null;
+  }
+  window.addEventListener('pointerup', releasePointer);
+  window.addEventListener('pointercancel', releasePointer);
+
+  // ===== Физика и камера =====
+  let last = performance.now();
+
+  function loop(now) {
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+
+    // поворот камеры — только по горизонтали
+    camera.rotation.y = yaw;
+
+    // движение относительно того, куда смотрит камера
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    const mvx = (joyVec.x * c - joyVec.y * s) * SPEED;
+    const mvz = (-joyVec.x * s - joyVec.y * c) * SPEED;
+    camera.position.x += mvx * dt;
+    camera.position.z += mvz * dt;
+
+    // прыжок и гравитация
+    vy -= GRAVITY * dt;
+    camera.position.y += vy * dt;
+    if (camera.position.y <= EYE) {
+      camera.position.y = EYE;
+      vy = 0;
+      onGround = true;
+    }
+
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
