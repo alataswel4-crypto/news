@@ -1,100 +1,129 @@
-/* ===== ЧАНКИ ===== */
-/* Чанк — столб 80×80, субчанк — секция 80×80×10. Пустые секции не хранятся.
-   Рендер: 5 чанков, симуляция: 2. Ниже y=0 мира нет. */
-const CHUNK = 80, SUB = 10, RENDER_DIST = 5, SIM_DIST = 2, WORLD_BOTTOM = 0;
-const GEN_PER_FRAME = 2;
-const BLOCK = { AIR: 0, GRASS: 1, DIRT: 2, STONE: 3 };
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Чанки</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ===== Параметры =====
+const CHUNK_SIZE = 80;    // чанк — столб 80×80×80 м.е.
+const SUBCHUNK = 10;      // субчанк — 80×80×10 м.е. (вертикальное деление)
+const LOAD_RADIUS = 2;    // загрузка чанков — 2 чанка по радиусу
+const RENDER_RADIUS = 5;  // отображение чанков — 5 чанков по радиусу
 
-const chunks = new Map();
-const key = (cx, cz) => cx + ',' + cz;
+// ===== Сцена =====
+// фон не задаём — всё без цвета пока
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 10000);
+camera.position.set(0, 40, 160);
+camera.lookAt(0, 40, 0);
 
-function getBlock(x, y, z) {
-    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
-    if (y < WORLD_BOTTOM) return BLOCK.AIR;
-    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
-    const ch = chunks.get(key(cx, cz));
-    if (!ch) return BLOCK.AIR;
-    const d = ch.subs.get(Math.floor(y / SUB));
-    if (!d) return BLOCK.AIR;
-    return d[(y % SUB) * CHUNK * CHUNK + (z - cz * CHUNK) * CHUNK + (x - cx * CHUNK)];
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// ===== Точка (привязана к камере) =====
+const point = new THREE.Mesh(
+  new THREE.SphereGeometry(0.5, 8, 8),
+  new THREE.MeshBasicMaterial()
+);
+scene.add(point);
+
+// ===== Чанки =====
+const chunks = new Map(); // ключ "cx,cz" -> меш
+
+// геометрия чанка: столб 80×80×80 с кольцами на границах субчанков (каждые 10 м.е.)
+function buildChunkGeometry(cx, cz) {
+  const x0 = cx * CHUNK_SIZE, z0 = cz * CHUNK_SIZE;
+  const x1 = x0 + CHUNK_SIZE, z1 = z0 + CHUNK_SIZE;
+  const pos = [];
+  const seg = (ax, ay, az, bx, by, bz) => pos.push(ax, ay, az, bx, by, bz);
+
+  // вертикальные рёбра столба
+  seg(x0, 0, z0, x0, CHUNK_SIZE, z0);
+  seg(x1, 0, z0, x1, CHUNK_SIZE, z0);
+  seg(x0, 0, z1, x0, CHUNK_SIZE, z1);
+  seg(x1, 0, z1, x1, CHUNK_SIZE, z1);
+
+  // горизонтальные кольца — границы субчанков
+  for (let y = 0; y <= CHUNK_SIZE; y += SUBCHUNK) {
+    seg(x0, y, z0, x1, y, z0);
+    seg(x1, y, z0, x1, y, z1);
+    seg(x1, y, z1, x0, y, z1);
+    seg(x0, y, z1, x0, y, z0);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
 }
 
-/* физика есть только в зоне симуляции (2 чанка от игрока) */
-function inSim(x, z) {
-    const p = window.Player.state.pos;
-    const dx = Math.floor(x / CHUNK) - Math.floor(p.x / CHUNK);
-    const dz = Math.floor(z / CHUNK) - Math.floor(p.z / CHUNK);
-    return dx * dx + dz * dz <= SIM_DIST * SIM_DIST;
-}
-window.isSolid = (x, y, z) => y >= WORLD_BOTTOM && getBlock(x, y, z) !== BLOCK.AIR && inSim(x, z);
-window.getBlock = getBlock;
-
-function setLocal(ch, lx, y, lz, id) {
-    if (id === BLOCK.AIR) return;
-    const cy = Math.floor(y / SUB);
-    let d = ch.subs.get(cy);
-    if (!d) { d = new Uint8Array(CHUNK * CHUNK * SUB); ch.subs.set(cy, d); }
-    d[(y % SUB) * CHUNK * CHUNK + lz * CHUNK + lx] = id;
+function loadChunk(cx, cz) {
+  const key = cx + ',' + cz;
+  if (chunks.has(key)) return;
+  const mesh = new THREE.LineSegments(buildChunkGeometry(cx, cz), new THREE.LineBasicMaterial());
+  scene.add(mesh);
+  chunks.set(key, mesh);
 }
 
-/* генерация: свой генератор через window.ChunkGen(cx, cz, setLocal) */
-function generateChunk(cx, cz) {
-    const ch = { cx, cz, subs: new Map() };
-    chunks.set(key(cx, cz), ch);
-    if (typeof window.ChunkGen === 'function') {
-        window.ChunkGen(cx, cz, (lx, y, lz, id) => {
-            if (y >= WORLD_BOTTOM) setLocal(ch, lx, y, lz, id);
-        });
-    }
-    /* без своего генератора чанк пустой — блоки добавим позже */
+function unloadChunk(key) {
+  const mesh = chunks.get(key);
+  if (!mesh) return;
+  scene.remove(mesh);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+  chunks.delete(key);
 }
 
-/* загрузка ближайших чанков вокруг игрока, порциями по 2 */
+// ===== Чанки двигаются вместе с точкой =====
 function updateChunks() {
-    const p = window.Player.state.pos;
-    const pcx = Math.floor(p.x / CHUNK), pcz = Math.floor(p.z / CHUNK);
-    const q = [];
-    for (let dx = -RENDER_DIST; dx <= RENDER_DIST; dx++)
-    for (let dz = -RENDER_DIST; dz <= RENDER_DIST; dz++) {
-        const d2 = dx * dx + dz * dz;
-        if (d2 > (RENDER_DIST + 0.5) ** 2) continue;
-        if (!chunks.has(key(pcx + dx, pcz + dz))) q.push([d2, pcx + dx, pcz + dz]);
+  const pcx = Math.floor(point.position.x / CHUNK_SIZE);
+  const pcz = Math.floor(point.position.z / CHUNK_SIZE);
+
+  // загрузка: радиус 2
+  for (let dx = -LOAD_RADIUS; dx <= LOAD_RADIUS; dx++) {
+    for (let dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) {
+      if (dx * dx + dz * dz <= LOAD_RADIUS * LOAD_RADIUS) {
+        loadChunk(pcx + dx, pcz + dz);
+      }
     }
-    q.sort((a, b) => a[0] - b[0]);
-    for (let i = 0; i < GEN_PER_FRAME && i < q.length; i++) generateChunk(q[i][1], q[i][2]);
+  }
+
+  // выгрузка за пределами радиуса загрузки, отображение — по радиусу 5
+  for (const [key, mesh] of chunks) {
+    const sep = key.indexOf(',');
+    const dx = +key.slice(0, sep) - pcx;
+    const dz = +key.slice(sep + 1) - pcz;
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    if (dist > LOAD_RADIUS) unloadChunk(key);
+    mesh.visible = dist <= RENDER_RADIUS;
+  }
 }
 
-/* выгрузка далёких чанков */
-function unloadFar() {
-    const p = window.Player.state.pos;
-    const pcx = Math.floor(p.x / CHUNK), pcz = Math.floor(p.z / CHUNK);
-    const lim = (RENDER_DIST + 1.5) ** 2;
-    for (const [k, c] of chunks) {
-        const dx = c.cx - pcx, dz = c.cz - pcz;
-        if (dx * dx + dz * dz > lim) chunks.delete(k);
-    }
+// ===== Цикл =====
+function animate() {
+  requestAnimationFrame(animate);
+  // точка там, где камера
+  point.position.copy(camera.position);
+  updateChunks();
+  renderer.render(scene, camera);
 }
+animate();
 
-/* правка блока: перестраивать меш пока некому — меняем только данные */
-window.setBlock = function (x, y, z, id) {
-    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
-    if (y < WORLD_BOTTOM) return;
-    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
-    const ch = chunks.get(key(cx, cz));
-    if (!ch) return;
-    if (id === BLOCK.AIR) {
-        const d = ch.subs.get(Math.floor(y / SUB));
-        if (!d) return;
-        const lx = x - cx * CHUNK, lz = z - cz * CHUNK;
-        d[(y % SUB) * CHUNK * CHUNK + lz * CHUNK + lx] = BLOCK.AIR;
-        let empty = true;
-        for (let i = 0; i < d.length; i++) if (d[i]) { empty = false; break; }
-        if (empty) ch.subs.delete(Math.floor(y / SUB));
-    } else {
-        setLocal(ch, x - cx * CHUNK, y, z - cz * CHUNK, id);
-    }
-};
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
 
-/* setBlock в Chunks идёт через window.setBlock — чтобы обёртка zemla.js
-   (полотно + падение кубиков) срабатывала при любой правке */
-window.Chunks = { CHUNK, SUB, RENDER_DIST, SIM_DIST, WORLD_BOTTOM, BLOCK, chunks, updateChunks, unloadFar, setBlock: (x, y, z, id) => window.setBlock(x, y, z, id) };
+<!-- Движение игрока из твоего файла igrok.js -->
+<script src="https://cdn.jsdelivr.net/gh/alataswel4-crypto/news@main/igrok.js"></script>
+</body>
+</html>
