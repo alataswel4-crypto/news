@@ -17,6 +17,12 @@
 
   document.body.style.touchAction = 'none';
 
+  // ===== Телефон: запрет нежелательных жестов =====
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('dblclick', (e) => e.preventDefault());
+  document.addEventListener('gesturestart', (e) => e.preventDefault()); // запрет пинч-зума в Safari
+  document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
   // ===== Джойстик (слева) =====
   const joyBase = document.createElement('div');
   joyBase.style.cssText = 'position:fixed;width:120px;height:120px;border-radius:50%;' +
@@ -51,7 +57,7 @@
     doJump();
   });
 
-  // ===== Ввод: касания и мышь =====
+  // ===== Ввод: касания =====
   let lookId = null, lookX = 0;
 
   window.addEventListener('pointerdown', (e) => {
@@ -87,7 +93,7 @@
       joyVec.x = dx / JOY_R;
       joyVec.y = -dy / JOY_R; // вверх на экране = вперёд
     } else if (e.pointerId === lookId) {
-      yaw -= (e.clientX - lookX) * SENS; // как в майнкрафте: тянешь вправо — камера вправо
+      yaw -= (e.clientX - lookX) * SENS; // тянешь вправо — камера вправо
       lookX = e.clientX;
     }
   });
@@ -111,10 +117,10 @@
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
 
-    // поворот камеры — только по горизонтали
+    // камера держится горизонтально — поворот только по горизонтали
     camera.rotation.y = yaw;
 
-    // движение относительно того, куда смотрит камера
+    // движение относительно взгляда камеры
     const s = Math.sin(yaw), c = Math.cos(yaw);
     const mvx = (joyVec.x * c - joyVec.y * s) * SPEED;
     const mvz = (-joyVec.x * s - joyVec.y * c) * SPEED;
