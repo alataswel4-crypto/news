@@ -1,4 +1,5 @@
 // === ДВИЖОК: управление игроком (dvizhok.js) ===
+// Подключать ПОСЛЕДНИМ: после chunk.js и zemla.js
 (function () {
   const scene = document.querySelector('a-scene');
   if (!scene) return;
@@ -6,29 +7,33 @@
   // ---------- Настройки ----------
   const SPEED = 5;       // скорость ходьбы, м/с
   const JUMP_V = 4.5;    // начальная скорость прыжка
-  const GRAVITY = 12;    // гравитация
-  const GROUND_Y = 600;  // высота пола, на котором стоит игрок
-
+  const GRAVITY = 12;    // гравитация игрока
+  const STEP = 1.2;      // максимальная ступенька, которую можно переступить
+  const GROUND_Y = 600;  // запасной пол, пока zemla.js не подключён
   const isTouch = 'ontouchstart' in window;
 
   // ---------- Риг: контейнер игрока + камера ----------
   const rig = document.createElement('a-entity');
-  rig.setAttribute('position', '0 ' + GROUND_Y + ' 0');
+  rig.setAttribute('position', '0 ' + (window.Kubiki ? Kubiki.floorY(0, 0) : GROUND_Y) + ' 0');
   scene.appendChild(rig);
 
   const cam = document.createElement('a-entity');
   cam.setAttribute('camera', '');
-  cam.setAttribute('look-controls', '');
-  cam.setAttribute('position', '0 ' + (GROUND_Y + 1.6) + ' 0');
+  // На телефоне обзор делает наш свайп по правой половине экрана:
+  // штатный look-controls конфликтовал бы с ним и дёргал камеру
+  cam.setAttribute('look-controls', isTouch ? 'enabled: false' : '');
+  cam.setAttribute('position', '0 1.6 0'); // локальная высота глаз: +1.6 к ригу, БЕЗ GROUND_Y
   rig.appendChild(cam);
 
   // ---------- Состояние ----------
-  let vy = 0;                 // вертикальная скорость
-  const move = { x: 0, z: 0 }; // ввод движения
+  let vy = 0;
+  const move = { x: 0, z: 0 };
 
   // ---------- Прыжок ----------
   function doJump() {
-    if (rig.object3D.position.y <= GROUND_Y + 0.001) vy = JUMP_V;
+    const p = rig.object3D.position;
+    const fy = window.Kubiki ? Kubiki.floorY(p.x, p.z) : GROUND_Y;
+    if (p.y <= fy + 0.001) vy = JUMP_V;
   }
 
   // ---------- Джойстик (левая половина экрана) ----------
@@ -125,25 +130,28 @@
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
 
-    // ввод с клавиатуры суммируется с джойстиком
     let mx = move.x, mz = move.z;
     if (keys['KeyW']) mz -= 1;
     if (keys['KeyS']) mz += 1;
     if (keys['KeyA']) mx -= 1;
     if (keys['KeyD']) mx += 1;
 
-    // движение относительно взгляда камеры
     const rot = cam.object3D.rotation;
     const sin = Math.sin(rot.y), cos = Math.cos(rot.y);
-    rig.object3D.position.x += (mx * cos - mz * sin) * SPEED * dt;
-    rig.object3D.position.z += (mx * sin + mz * cos) * SPEED * dt;
-
-    // физика: прыжок и падение относительно уровня пола GROUND_Y
     const p = rig.object3D.position;
-    if (p.y > GROUND_Y || vy !== 0) {
+    const fy = window.Kubiki ? Kubiki.floorY(p.x, p.z) : GROUND_Y;
+
+    // стена выше ступеньки блокирует шаг
+    const nx = p.x + (mx * cos - mz * sin) * SPEED * dt;
+    const nz = p.z + (mx * sin + mz * cos) * SPEED * dt;
+    if (!window.Kubiki || Kubiki.floorY(nx, p.z) <= fy + STEP) p.x = nx;
+    if (!window.Kubiki || Kubiki.floorY(p.x, nz) <= fy + STEP) p.z = nz;
+
+    // физика: падение на ткань кубиков, пол берётся из рельефа
+    if (p.y > fy || vy !== 0) {
       p.y += vy * dt;
       vy -= GRAVITY * dt;
-      if (p.y <= GROUND_Y) { p.y = GROUND_Y; vy = 0; }
+      if (p.y <= fy) { p.y = fy; vy = 0; }
     }
 
     requestAnimationFrame(tick);
