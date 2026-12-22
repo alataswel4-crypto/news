@@ -1,10 +1,10 @@
-// chunks.js — менеджер чанков/субчанков
+// chunk.js — менеджер чанков/субчанков
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import {
   SUBCHUNK_WIDTH, SUBCHUNK_HEIGHT, EARTH_SUBCHUNKS,
   isEarthSubchunk, createEarthMesh, createEarthBody, subchunkCenter
-} from './earth.js';
+} from './zemla.js';
 
 export function key(sx, sy, sz) { return `${sx},${sy},${sz}`; }
 
@@ -12,9 +12,10 @@ export class ChunkManager {
   constructor(scene, physicsWorld) {
     this.scene = scene;
     this.world = physicsWorld;
-    this.subchunks = new Map();   // key -> { sx, sy, sz, mesh, body, dug }
+    this.subchunks = new Map();   // key -> { sx, sy, sz, mesh, body }
     this.dugKeys = new Set();     // выкопанные субчанки (переживают выгрузку)
     this.radiusChunks = 1;        // ±1 чанк по XZ
+    this._lastPlayerCell = null;  // кэш последней позиции игрока
   }
 
   // список координат субчанков, которые должны быть загружены
@@ -34,6 +35,11 @@ export class ChunkManager {
   }
 
   update(playerPos) {
+    // если игрок не сменил субчанк — ничего не делаем (экономия)
+    const cell = `${Math.floor(playerPos.x / SUBCHUNK_WIDTH)},${Math.floor(playerPos.z / SUBCHUNK_WIDTH)}`;
+    if (cell === this._lastPlayerCell) return;
+    this._lastPlayerCell = cell;
+
     const desired = this._desired(playerPos);
     const want = new Set(desired.map(c => key(c.sx, c.sy, c.sz)));
 
@@ -48,7 +54,7 @@ export class ChunkManager {
         this._load(c.sx, c.sy, c.sz, k);
       }
     }
-    // обновить видимость (верхний невыкопанный в каждой колонке)
+    // обновить видимость
     this._refreshVisibility(desired);
   }
 
@@ -57,7 +63,7 @@ export class ChunkManager {
     this.scene.add(mesh);
     const body = createEarthBody(sx, sy, sz);
     this.world.addBody(body);
-    this.subchunks.set(k, { sx, sy, sz, mesh, body, dug: false });
+    this.subchunks.set(k, { sx, sy, sz, mesh, body });
   }
 
   _unload(sc) {
@@ -84,6 +90,8 @@ export class ChunkManager {
   digAt(x, z) {
     const sx = Math.floor(x / SUBCHUNK_WIDTH);
     const sz = Math.floor(z / SUBCHUNK_WIDTH);
+
+    // найти верхний невыкопанный субчанк в этой колонке
     let top = null;
     for (const sc of this.subchunks.values()) {
       if (sc.sx === sx && sc.sz === sz && !this.dugKeys.has(key(sc.sx, sc.sy, sc.sz))) {
@@ -91,12 +99,23 @@ export class ChunkManager {
       }
     }
     if (!top) return false;
-    this.dugKeys.add(key(top.sx, top.sy, top.sz));
+
+    const k = key(top.sx, top.sy, top.sz);
+    this.dugKeys.add(k);
     this._unload(top);
-    this.subchunks.delete(key(top.sx, top.sy, top.sz));
-    // пересчитать видимость в этой колонке
+    this.subchunks.delete(k);
+
+    // обновить видимость в этой колонке: теперь видимым станет следующий сверху
+    let newTop = null;
     for (const sc of this.subchunks.values()) {
-      if (sc.sx === sx && sc.sz === sz) { /* видимость обновится в update() */ }
+      if (sc.sx === sx && sc.sz === sz && !this.dugKeys.has(key(sc.sx, sc.sy, sc.sz))) {
+        if (!newTop || sc.sy > newTop.sy) newTop = sc;
+      }
+    }
+    for (const sc of this.subchunks.values()) {
+      if (sc.sx === sx && sc.sz === sz) {
+        sc.mesh.visible = (newTop === sc);
+      }
     }
     return true;
   }
