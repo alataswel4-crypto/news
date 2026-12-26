@@ -140,9 +140,14 @@
 
 <script>
 // ===== Словарь языка =====
+// sides: количество углов у многоугольника (для квадрата и круга — особые случаи)
 const COMMANDS = [
-  { name: 'квадрат', stems: ['квадр'] },
-  { name: 'круг',    stems: ['круг', 'круж'] }
+  { name: 'квадрат',      stems: ['квадр'] },
+  { name: 'круг',         stems: ['круг', 'круж'] },
+  { name: 'треугольник',  stems: ['треуг'],   sides: 3 },
+  { name: 'пятиугольник', stems: ['пятиуг'],  sides: 5 },
+  { name: 'шестиугольник',stems: ['шестиуг'], sides: 6 },
+  { name: 'семиугольник', stems: ['семиуг'],  sides: 7 }
 ];
 
 // Цвета: имя, основы слова (без окончаний), код для рисования
@@ -183,7 +188,6 @@ function lev(a, b) {
   return d[m][n];
 }
 
-// Слово совпадает, если начинается с основы или близко к ней по опечаткам
 function matchesStem(word, stems) {
   return stems.some(s =>
     word.startsWith(s) || lev(word, s) <= 2
@@ -191,7 +195,6 @@ function matchesStem(word, stems) {
 }
 
 // ===== Разбор строки: 1 строка = 1 объект =====
-// Ищем фигуру и цвет в любом порядке, незнакомые слова выкидываем
 function parseLine(line) {
   const words = line.toLowerCase().replace(/ё/g, 'е')
                     .replace(/[^а-яa-z\s]/gi, ' ').split(/\s+/).filter(Boolean);
@@ -201,7 +204,7 @@ function parseLine(line) {
   for (const w of words) {
     if (!cmd) {
       for (const c of COMMANDS) {
-        if (matchesStem(w, c.stems)) { cmd = c.name; break; }
+        if (matchesStem(w, c.stems)) { cmd = c; break; }
       }
       if (cmd) continue;
     }
@@ -218,25 +221,48 @@ function parseLine(line) {
 
 const SIZE = 90, MARGIN = 10;
 
-function drawShape(ctx, name, color, index) {
-  const cols = Math.max(1, Math.floor((cv.width - MARGIN) / (SIZE + MARGIN)));
-  const x = MARGIN + (index % cols) * (SIZE + MARGIN);
-  const y = MARGIN + Math.floor(index / cols) * (SIZE + MARGIN);
+// Точки правильного многоугольника: уголок вверх
+function polygonPoints(cx, cy, r, sides) {
+  const pts = [];
+  for (let i = 0; i < sides; i++) {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / sides;
+    pts.push([
+      Math.round((cx + r * Math.cos(a)) * 10) / 10,
+      Math.round((cy + r * Math.sin(a)) * 10) / 10
+    ]);
+  }
+  return pts;
+}
+
+function drawShape(ctx, cmd, color, index) {
+  const cell = SIZE + MARGIN;
+  const cols = Math.max(1, Math.floor((cv.width - MARGIN) / cell));
+  const x = MARGIN + (index % cols) * cell;
+  const y = MARGIN + Math.floor(index / cols) * cell;
 
   ctx.fillStyle = color ? color.hex : '#000000';
-
   const fillAttr = color ? ` fill="${color.hex}"` : '';
+
   let svgShape;
-  if (name === 'квадрат') {
+  if (cmd.name === 'квадрат') {
     ctx.fillRect(x, y, SIZE, SIZE);
     svgShape = `<rect x="${x}" y="${y}" width="${SIZE}" height="${SIZE}"${fillAttr}/>`;
-  } else {
+  } else if (cmd.name === 'круг') {
     ctx.beginPath();
     ctx.arc(x + SIZE / 2, y + SIZE / 2, SIZE / 2, 0, Math.PI * 2);
     ctx.fill();
     svgShape = `<circle cx="${x + SIZE / 2}" cy="${y + SIZE / 2}" r="${SIZE / 2}"${fillAttr}/>`;
+  } else {
+    const pts = polygonPoints(x + SIZE / 2, y + SIZE / 2, SIZE / 2, cmd.sides);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fill();
+    const svgPts = pts.map(p => p.join(',')).join(' ');
+    svgShape = `<polygon points="${svgPts}"${fillAttr}/>`;
   }
-  drawn.push({ line: index + 1, name, color, svg: svgShape });
+  drawn.push({ line: index + 1, name: cmd.name, color, svg: svgShape });
 }
 
 function buildHtml() {
@@ -279,7 +305,7 @@ function runProgram() {
       if (cmd) {
         drawShape(ctx, cmd, color, drawn.length);
         row.className = 'ok';
-        row.textContent = `Строка ${n}: ${cmd}${color ? ' ' + color.name : ''}${dropText}`;
+        row.textContent = `Строка ${n}: ${cmd.name}${color ? ' ' + color.name : ''}${dropText}`;
       } else {
         row.className = 'bad';
         row.textContent = `Строка ${n}: не понял ни одного слова${dropText}`;
