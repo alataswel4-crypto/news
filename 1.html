@@ -140,13 +140,15 @@
 
 <script>
 // ===== Словарь языка =====
+// kind: rect — по ширине и высоте, round — круг/эллипс, poly — многоугольник
 const COMMANDS = [
-  { name: 'квадрат',      stems: ['квадр'] },
-  { name: 'круг',         stems: ['круг', 'круж'] },
-  { name: 'треугольник',  stems: ['треуг'],   sides: 3 },
-  { name: 'пятиугольник', stems: ['пятиуг'],  sides: 5 },
-  { name: 'шестиугольник',stems: ['шестиуг'], sides: 6 },
-  { name: 'семиугольник', stems: ['семиуг'],  sides: 7 }
+  { name: 'квадрат',       stems: ['квадр'],   kind: 'rect' },
+  { name: 'прямоугольник', stems: ['прямоуг'], kind: 'rect' },
+  { name: 'круг',          stems: ['круг', 'круж'], kind: 'round' },
+  { name: 'треугольник',   stems: ['треуг'],   kind: 'poly', sides: 3 },
+  { name: 'пятиугольник',  stems: ['пятиуг'],  kind: 'poly', sides: 5 },
+  { name: 'шестиугольник', stems: ['шестиуг'], kind: 'poly', sides: 6 },
+  { name: 'семиугольник',  stems: ['семиуг'],  kind: 'poly', sides: 7 }
 ];
 
 const COLORS = [
@@ -168,7 +170,7 @@ const stage = document.getElementById('stage');
 const cv    = document.getElementById('cv');
 const win   = document.getElementById('runwin');
 
-let hasRun = false; // запускалась ли программа хотя бы раз
+let hasRun = false;
 
 function lev(a, b) {
   const m = a.length, n = b.length;
@@ -185,50 +187,90 @@ function lev(a, b) {
   return d[m][n];
 }
 
-function matchesStem(word, stems) {
-  return stems.some(s => word.startsWith(s) || lev(word, s) <= 2);
+function stemTolerance(s) {
+  return s.length >= 5 ? 2 : s.length >= 4 ? 1 : 0;
 }
 
+function matchesStem(word, stems) {
+  return stems.some(s => word.startsWith(s) || lev(word, s) <= stemTolerance(s));
+}
+
+// ===== Разбор строки: 1 строка = 1 объект =====
+// ПРАВИЛО ЧИСЕЛ:
+//   босые числа            → размер (первое длина, второе высота)
+//   x/икс 5, y/игрек 7     → координаты по осям
+//   «координатах 5 7»      → координаты
 function parseLine(line) {
-  const words = line.toLowerCase().replace(/ё/g, 'е')
-                    .replace(/[^а-яa-z\s]/gi, ' ').split(/\s+/).filter(Boolean);
+  const clean = line.toLowerCase().replace(/ё/g, 'е');
+  const words = clean.replace(/[^а-яa-z0-9\s]/gi, ' ').split(/\s+/).filter(Boolean);
   const dropped = [];
   let cmd = null, color = null;
+  let x = null, y = null, w = null, h = null;
+  let marker = null;
+  let coordMode = false;
+  const bare = [];
+  const extra = [];
 
-  for (const w of words) {
+  for (const w_ of words) {
+    if (w_ === 'x' || w_ === 'икс') { marker = 'x'; continue; }
+    if (w_ === 'y' || w_ === 'игрек') { marker = 'y'; continue; }
+
+    if (/^-?\d+$/.test(w_)) {
+      const num = parseInt(w_, 10);
+      if (marker === 'x') { x = num; marker = null; }
+      else if (marker === 'y') { y = num; marker = null; }
+      else if (coordMode) {
+        if (x === null) x = num;
+        else if (y === null) y = num;
+        else extra.push(num);
+      }
+      else bare.push(num);
+      continue;
+    }
+
     if (!cmd) {
       for (const c of COMMANDS) {
-        if (matchesStem(w, c.stems)) { cmd = c; break; }
+        if (matchesStem(w_, c.stems)) { cmd = c; break; }
       }
       if (cmd) continue;
     }
     if (!color) {
       for (const col of COLORS) {
-        if (matchesStem(w, col.stems)) { color = col; break; }
+        if (matchesStem(w_, col.stems)) { color = col; break; }
       }
       if (color) continue;
     }
-    dropped.push(w);
+    if (!coordMode && matchesStem(w_, ['координат'])) { coordMode = true; continue; }
+
+    dropped.push(w_);
   }
-  return { cmd, color, dropped };
+
+  // Босые числа — размер: первое длина, второе высота
+  for (const num of bare) {
+    if (w === null) w = num;
+    else if (h === null) h = num;
+    else extra.push(num);
+  }
+
+  return { cmd, color, x, y, w, h, coordMode, extra, dropped };
 }
 
-const SIZE = 90, MARGIN = 10;
+const DEF_SIZE = 90, MARGIN = 10;
 
-function polygonPoints(cx, cy, r, sides) {
+function polygonPoints(cx, cy, w, h, sides) {
   const pts = [];
+  const rx = w / 2, ry = h / 2;
   for (let i = 0; i < sides; i++) {
     const a = -Math.PI / 2 + i * 2 * Math.PI / sides;
     pts.push([
-      Math.round((cx + r * Math.cos(a)) * 10) / 10,
-      Math.round((cy + r * Math.sin(a)) * 10) / 10
+      Math.round((cx + rx * Math.cos(a)) * 10) / 10,
+      Math.round((cy + ry * Math.sin(a)) * 10) / 10
     ]);
   }
   return pts;
 }
 
-// ===== Компиляция: текст → список тегов. Рисование не требуется =====
-// sizeW, sizeH — холст, для которого считается раскладка
+// ===== Компиляция: текст → список объектов с тегами =====
 function compile(sizeW, sizeH) {
   const shapes = [];
   const lines = document.getElementById('code').value.split('\n');
@@ -236,29 +278,55 @@ function compile(sizeW, sizeH) {
   for (const raw of lines) {
     if (!raw.trim()) continue;
     n++;
-    const { cmd, color, dropped } = parseLine(raw);
-    if (!cmd) {
-      shapes.push({ error: true, n, dropped });
+    const p = parseLine(raw);
+    if (!p.cmd) {
+      shapes.push({ error: true, n, dropped: p.dropped });
       continue;
     }
-    const index = shapes.filter(s => !s.error).length;
-    const cell = SIZE + MARGIN;
-    const cols = Math.max(1, Math.floor((sizeW - MARGIN) / cell));
-    const x = MARGIN + (index % cols) * cell;
-    const y = MARGIN + Math.floor(index / cols) * cell;
-    const hex = color ? color.hex : '#000000';
-    const fillAttr = color ? ` fill="${hex}"` : '';
 
-    let svg;
-    if (cmd.name === 'квадрат') {
-      svg = `<rect x="${x}" y="${y}" width="${SIZE}" height="${SIZE}"${fillAttr}/>`;
-    } else if (cmd.name === 'круг') {
-      svg = `<circle cx="${x + SIZE / 2}" cy="${y + SIZE / 2}" r="${SIZE / 2}"${fillAttr}/>`;
+    // Координаты явные — только если обе оси заданы после команды
+    const explicit = (p.x !== null && p.y !== null);
+    let px, py;
+    if (explicit) {
+      px = p.x; py = p.y;
     } else {
-      const pts = polygonPoints(x + SIZE / 2, y + SIZE / 2, SIZE / 2, cmd.sides);
-      svg = `<polygon points="${pts.map(p => p.join(',')).join(' ')}"${fillAttr}/>`;
+      const index = shapes.filter(s => !s.error).length;
+      const cell = DEF_SIZE + MARGIN;
+      const cols = Math.max(1, Math.floor((sizeW - MARGIN) / cell));
+      px = MARGIN + (index % cols) * cell;
+      py = MARGIN + Math.floor(index / cols) * cell;
     }
-    shapes.push({ error: false, n, cmd, color, dropped, svg, x, y });
+
+    // Размер: босые числа. Первое — длина, второе — высота
+    const sw = p.w !== null ? Math.abs(p.w) : DEF_SIZE;
+    const sh = p.h !== null ? Math.abs(p.h) : sw;
+
+    const hex = p.color ? p.color.hex : '#000000';
+    const fillAttr = p.color ? ` fill="${hex}"` : '';
+
+    let svg, tagType;
+    if (p.cmd.kind === 'rect') {
+      tagType = 'rect';
+      svg = `<rect x="${px}" y="${py}" width="${sw}" height="${sh}"${fillAttr}/>`;
+    } else if (p.cmd.kind === 'round') {
+      if (sw !== sh) {
+        tagType = 'ellipse';
+        svg = `<ellipse cx="${px + sw / 2}" cy="${py + sh / 2}" rx="${sw / 2}" ry="${sh / 2}"${fillAttr}/>`;
+      } else {
+        tagType = 'circle';
+        svg = `<circle cx="${px + sw / 2}" cy="${py + sh / 2}" r="${sw / 2}"${fillAttr}/>`;
+      }
+    } else {
+      tagType = 'polygon';
+      const pts = polygonPoints(px + sw / 2, py + sh / 2, sw, sh, p.cmd.sides);
+      svg = `<polygon points="${pts.map(q => q.join(',')).join(' ')}"${fillAttr}/>`;
+    }
+
+    shapes.push({
+      error: false, n, cmd: p.cmd, color: p.color,
+      x: px, y: py, w: sw, h: sh, explicit, tagType,
+      extra: p.extra, dropped: p.dropped, svg
+    });
   }
   return shapes;
 }
@@ -271,16 +339,20 @@ function buildHtml(sizeW, sizeH) {
 
 function drawShapeOnCanvas(ctx, shape) {
   ctx.fillStyle = shape.color ? shape.color.hex : '#000000';
-  const tag = shape.svg;
-  if (tag.startsWith('<rect')) {
-    ctx.fillRect(shape.x, shape.y, SIZE, SIZE);
-  } else if (tag.startsWith('<circle')) {
+  if (shape.tagType === 'rect') {
+    ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
+  } else if (shape.tagType === 'circle') {
     ctx.beginPath();
-    ctx.arc(shape.x + SIZE / 2, shape.y + SIZE / 2, SIZE / 2, 0, Math.PI * 2);
+    ctx.arc(shape.x + shape.w / 2, shape.y + shape.h / 2, shape.w / 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (shape.tagType === 'ellipse') {
+    ctx.beginPath();
+    ctx.ellipse(shape.x + shape.w / 2, shape.y + shape.h / 2,
+                shape.w / 2, shape.h / 2, 0, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    const nums = tag.match(/points="([^"]+)"/)[1].split(' ')
-      .map(p => p.split(',').map(Number));
+    const nums = shape.svg.match(/points="([^"]+)"/)[1].split(' ')
+      .map(q => q.split(',').map(Number));
     ctx.beginPath();
     ctx.moveTo(nums[0][0], nums[0][1]);
     for (let i = 1; i < nums.length; i++) ctx.lineTo(nums[i][0], nums[i][1]);
@@ -304,16 +376,21 @@ function runProgram() {
     log.innerHTML = '';
 
     for (const s of shapes) {
-      const dropText = s.dropped.length
-        ? `  (выкинуто: «${s.dropped.join(', ')}»)` : '';
       const row = document.createElement('div');
       if (s.error) {
+        const dropText = s.dropped.length
+          ? `  (выкинуто: «${s.dropped.join(', ')}»)` : '';
         row.className = 'bad';
         row.textContent = `Строка ${s.n}: не понял ни одного слова${dropText}`;
       } else {
         drawShapeOnCanvas(ctx, s);
         row.className = 'ok';
-        row.textContent = `Строка ${s.n}: ${s.cmd.name}${s.color ? ' ' + s.color.name : ''}${dropText}`;
+        let text = `Строка ${s.n}: ${s.cmd.name} ${s.w} на ${s.h}`;
+        if (s.explicit) text += `, точка ${s.x}, ${s.y}`;
+        if (s.extra.length) text += `  (лишние числа выкинуты: ${s.extra.join(', ')})`;
+        const dropText = s.dropped.length
+          ? `  (выкинуто: «${s.dropped.join(', ')}»)` : '';
+        row.textContent = text + dropText;
       }
       log.appendChild(row);
     }
@@ -328,8 +405,6 @@ document.getElementById('closewin').onclick = () =>
   win.classList.remove('open');
 
 document.getElementById('showBtn').onclick = () => {
-  // Если уже запускали — берём размеры полотна результата,
-  // если нет — считаем для стандартного холста 600 на 400
   const w = hasRun ? cv.width : 600;
   const h = hasRun ? cv.height : 400;
   document.getElementById('htmlcode').textContent = buildHtml(w, h);
