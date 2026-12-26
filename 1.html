@@ -140,7 +140,6 @@
 
 <script>
 // ===== Словарь языка =====
-// sides: количество углов у многоугольника (для квадрата и круга — особые случаи)
 const COMMANDS = [
   { name: 'квадрат',      stems: ['квадр'] },
   { name: 'круг',         stems: ['круг', 'круж'] },
@@ -150,7 +149,6 @@ const COMMANDS = [
   { name: 'семиугольник', stems: ['семиуг'],  sides: 7 }
 ];
 
-// Цвета: имя, основы слова (без окончаний), код для рисования
 const COLORS = [
   { name: 'красный',    stems: ['красн'],                  hex: '#e6194b' },
   { name: 'оранжевый',  stems: ['оранж'],                  hex: '#f58231' },
@@ -166,13 +164,12 @@ const COLORS = [
   { name: 'серый',      stems: ['сер'],                    hex: '#808080' }
 ];
 
-let drawn = [];
-
 const stage = document.getElementById('stage');
 const cv    = document.getElementById('cv');
 const win   = document.getElementById('runwin');
 
-// ===== Сравнение слов с опечатками =====
+let hasRun = false; // запускалась ли программа хотя бы раз
+
 function lev(a, b) {
   const m = a.length, n = b.length;
   const d = Array.from({length: m + 1}, () => new Array(n + 1).fill(0));
@@ -189,12 +186,9 @@ function lev(a, b) {
 }
 
 function matchesStem(word, stems) {
-  return stems.some(s =>
-    word.startsWith(s) || lev(word, s) <= 2
-  );
+  return stems.some(s => word.startsWith(s) || lev(word, s) <= 2);
 }
 
-// ===== Разбор строки: 1 строка = 1 объект =====
 function parseLine(line) {
   const words = line.toLowerCase().replace(/ё/g, 'е')
                     .replace(/[^а-яa-z\s]/gi, ' ').split(/\s+/).filter(Boolean);
@@ -221,7 +215,6 @@ function parseLine(line) {
 
 const SIZE = 90, MARGIN = 10;
 
-// Точки правильного многоугольника: уголок вверх
 function polygonPoints(cx, cy, r, sides) {
   const pts = [];
   for (let i = 0; i < sides; i++) {
@@ -234,49 +227,66 @@ function polygonPoints(cx, cy, r, sides) {
   return pts;
 }
 
-function drawShape(ctx, cmd, color, index) {
-  const cell = SIZE + MARGIN;
-  const cols = Math.max(1, Math.floor((cv.width - MARGIN) / cell));
-  const x = MARGIN + (index % cols) * cell;
-  const y = MARGIN + Math.floor(index / cols) * cell;
+// ===== Компиляция: текст → список тегов. Рисование не требуется =====
+// sizeW, sizeH — холст, для которого считается раскладка
+function compile(sizeW, sizeH) {
+  const shapes = [];
+  const lines = document.getElementById('code').value.split('\n');
+  let n = 0;
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    n++;
+    const { cmd, color, dropped } = parseLine(raw);
+    if (!cmd) {
+      shapes.push({ error: true, n, dropped });
+      continue;
+    }
+    const index = shapes.filter(s => !s.error).length;
+    const cell = SIZE + MARGIN;
+    const cols = Math.max(1, Math.floor((sizeW - MARGIN) / cell));
+    const x = MARGIN + (index % cols) * cell;
+    const y = MARGIN + Math.floor(index / cols) * cell;
+    const hex = color ? color.hex : '#000000';
+    const fillAttr = color ? ` fill="${hex}"` : '';
 
-  ctx.fillStyle = color ? color.hex : '#000000';
-  const fillAttr = color ? ` fill="${color.hex}"` : '';
-
-  let svgShape;
-  if (cmd.name === 'квадрат') {
-    ctx.fillRect(x, y, SIZE, SIZE);
-    svgShape = `<rect x="${x}" y="${y}" width="${SIZE}" height="${SIZE}"${fillAttr}/>`;
-  } else if (cmd.name === 'круг') {
-    ctx.beginPath();
-    ctx.arc(x + SIZE / 2, y + SIZE / 2, SIZE / 2, 0, Math.PI * 2);
-    ctx.fill();
-    svgShape = `<circle cx="${x + SIZE / 2}" cy="${y + SIZE / 2}" r="${SIZE / 2}"${fillAttr}/>`;
-  } else {
-    const pts = polygonPoints(x + SIZE / 2, y + SIZE / 2, SIZE / 2, cmd.sides);
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.closePath();
-    ctx.fill();
-    const svgPts = pts.map(p => p.join(',')).join(' ');
-    svgShape = `<polygon points="${svgPts}"${fillAttr}/>`;
+    let svg;
+    if (cmd.name === 'квадрат') {
+      svg = `<rect x="${x}" y="${y}" width="${SIZE}" height="${SIZE}"${fillAttr}/>`;
+    } else if (cmd.name === 'круг') {
+      svg = `<circle cx="${x + SIZE / 2}" cy="${y + SIZE / 2}" r="${SIZE / 2}"${fillAttr}/>`;
+    } else {
+      const pts = polygonPoints(x + SIZE / 2, y + SIZE / 2, SIZE / 2, cmd.sides);
+      svg = `<polygon points="${pts.map(p => p.join(',')).join(' ')}"${fillAttr}/>`;
+    }
+    shapes.push({ error: false, n, cmd, color, dropped, svg, x, y });
   }
-  drawn.push({ line: index + 1, name: cmd.name, color, svg: svgShape });
+  return shapes;
 }
 
-function buildHtml() {
-  return '<!DOCTYPE html>\n' +
-    '<html lang="ru">\n<head>\n' +
-    '  <meta charset="UTF-8">\n' +
-    '  <title>Программа на Вэльянском языке</title>\n' +
-    '</head>\n<body>\n' +
-    `  <svg width="${cv.width}" height="${cv.height}">\n` +
-    drawn.map(s =>
-      `    <!-- строка ${s.line}: ${s.name}${s.color ? ' ' + s.color.name : ''} -->\n` +
-      `    ${s.svg}`
-    ).join('\n') + '\n' +
-    '  </svg>\n</body>\n</html>';
+function buildHtml(sizeW, sizeH) {
+  const shapes = compile(sizeW, sizeH);
+  const tags = shapes.filter(s => !s.error).map(s => '  ' + s.svg).join('\n');
+  return '<svg width="' + sizeW + '" height="' + sizeH + '">\n' + tags + '\n</svg>';
+}
+
+function drawShapeOnCanvas(ctx, shape) {
+  ctx.fillStyle = shape.color ? shape.color.hex : '#000000';
+  const tag = shape.svg;
+  if (tag.startsWith('<rect')) {
+    ctx.fillRect(shape.x, shape.y, SIZE, SIZE);
+  } else if (tag.startsWith('<circle')) {
+    ctx.beginPath();
+    ctx.arc(shape.x + SIZE / 2, shape.y + SIZE / 2, SIZE / 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    const nums = tag.match(/points="([^"]+)"/)[1].split(' ')
+      .map(p => p.split(',').map(Number));
+    ctx.beginPath();
+    ctx.moveTo(nums[0][0], nums[0][1]);
+    for (let i = 1; i < nums.length; i++) ctx.lineTo(nums[i][0], nums[i][1]);
+    ctx.closePath();
+    ctx.fill();
+  }
 }
 
 function runProgram() {
@@ -288,30 +298,27 @@ function runProgram() {
 
     const ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
-    drawn = [];
 
+    const shapes = compile(cv.width, cv.height);
     const log = document.getElementById('log');
     log.innerHTML = '';
 
-    const lines = document.getElementById('code').value.split('\n');
-    let n = 0;
-    for (const raw of lines) {
-      if (!raw.trim()) continue;
-      n++;
-      const { cmd, color, dropped } = parseLine(raw);
-      const dropText = dropped.length
-        ? `  (выкинуто: «${dropped.join(', ')}»)` : '';
+    for (const s of shapes) {
+      const dropText = s.dropped.length
+        ? `  (выкинуто: «${s.dropped.join(', ')}»)` : '';
       const row = document.createElement('div');
-      if (cmd) {
-        drawShape(ctx, cmd, color, drawn.length);
-        row.className = 'ok';
-        row.textContent = `Строка ${n}: ${cmd.name}${color ? ' ' + color.name : ''}${dropText}`;
-      } else {
+      if (s.error) {
         row.className = 'bad';
-        row.textContent = `Строка ${n}: не понял ни одного слова${dropText}`;
+        row.textContent = `Строка ${s.n}: не понял ни одного слова${dropText}`;
+      } else {
+        drawShapeOnCanvas(ctx, s);
+        row.className = 'ok';
+        row.textContent = `Строка ${s.n}: ${s.cmd.name}${s.color ? ' ' + s.color.name : ''}${dropText}`;
       }
       log.appendChild(row);
     }
+
+    hasRun = true;
   });
 }
 
@@ -321,8 +328,11 @@ document.getElementById('closewin').onclick = () =>
   win.classList.remove('open');
 
 document.getElementById('showBtn').onclick = () => {
-  document.getElementById('htmlcode').textContent =
-    drawn.length ? buildHtml() : 'Сначала запусти программу — нажми ▶.';
+  // Если уже запускали — берём размеры полотна результата,
+  // если нет — считаем для стандартного холста 600 на 400
+  const w = hasRun ? cv.width : 600;
+  const h = hasRun ? cv.height : 400;
+  document.getElementById('htmlcode').textContent = buildHtml(w, h);
   document.getElementById('overlay').classList.add('open');
 };
 document.getElementById('closeBtn').onclick = () =>
