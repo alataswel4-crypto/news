@@ -208,6 +208,8 @@ function splitNumUnit(t) {
 const isSecUnit = t => /^(с|c|сек|cек|секунд\w*|cекунд\w*)$/i.test(t);
 
 // ===== Разбор строки: 1 строка = 1 команда =====
+// «N угол», «N угла», «N углов», «Nугольник» — N-угольник.
+// «угол K V» — задать угол номер K равным V.
 function parseLine(line) {
   const quoted = [];
   line.replace(/"([^"]*)"/g, (_, id) => { quoted.push(id.trim()); return _; });
@@ -215,14 +217,13 @@ function parseLine(line) {
   const clean = line.replace(/"[^"]*"/g, ' ').toLowerCase().replace(/ё/g, 'е');
   const raw = clean.replace(/[^а-яa-z0-9\s.-]/gi, ' ').split(/\s+/).filter(Boolean);
 
-  // Склейка «цифра + уголь...»: 10угольник, 100 угольник, 10 углов
-  // ([а-я]* вместо \w* — кириллица не входит в \w, из-за этого раньше не работало)
+  // Склейка «цифра + угол...»: 7угольник, 7 угол, 7 угла, 4 углов, 100 угольник
   const words = [];
   for (let i = 0; i < raw.length; i++) {
     const t = raw[i];
     const glued = t.match(/^(\d+)(уголь[а-я]*)$/);
     if (glued) { words.push({ poly: parseInt(glued[1], 10) }); continue; }
-    if (/^\d+$/.test(t) && raw[i + 1] && /^уголь/.test(raw[i + 1])) {
+    if (/^\d+$/.test(t) && raw[i + 1] && /^угол/.test(raw[i + 1])) {
       words.push({ poly: parseInt(t, 10) });
       i++;
       continue;
@@ -242,20 +243,22 @@ function parseLine(line) {
   const extra = [];
   const moveTokens = [];
   const angles = {};
+  let angleWord = false;
   let angleIdx = null;
-  let angleWaitVal = false;
-  const polyNotes = [];
+  let circleAngle = false;
+  const notes = [];
 
   for (const wd of words) {
     if (typeof wd !== 'string') {
-      if (!cmd) {
-        if (wd.poly >= 3) {
-          cmd = { name: wd.poly + 'угольник', kind: 'poly', sides: wd.poly };
+      if (wd.poly >= 3) {
+        // «4 угол — это 4угольник»: цифра перед «угол» задаёт команду
+        if (cmd && cmd.kind === 'poly' && cmd.sides === wd.poly) {
+          // повтор той же команды — не мешает
         } else {
-          polyNotes.push(`угольника из ${wd.poly} углов не бывает`);
+          cmd = { name: wd.poly + 'угольник', kind: 'poly', sides: wd.poly };
         }
       } else {
-        dropped.push(wd.poly + 'угольник');
+        notes.push(`угольника из ${wd.poly} углов не бывает`);
       }
       continue;
     }
@@ -272,6 +275,20 @@ function parseLine(line) {
       continue;
     }
 
+    // слово «угол» — начало задания угла. Проверяем до чисел и независимо
+    // от того, найдена ли уже команда: порядок слов в строке не важен.
+    if (/^угол/.test(wd)) {
+      if (cmd && cmd.kind === 'round') {
+        notes.push('у круга нет углов — числа после «угол» не использую');
+        circleAngle = true;
+        continue;
+      }
+      if (angleIdx !== null) notes.push(`не понял величину угла ${angleIdx}`);
+      angleWord = true;
+      angleIdx = null;
+      continue;
+    }
+
     const numInfo = splitNumUnit(wd);
     if (numInfo) {
       const num = numInfo.num;
@@ -282,15 +299,16 @@ function parseLine(line) {
       }
       if (moveMode) { moveTokens.push({ num }); continue; }
 
-      if (angleIdx === null && cmd && cmd.kind === 'poly') {
+      if (circleAngle) { dropped.push(String(num)); continue; }
+
+      if (angleWord && angleIdx === null) {
         angleIdx = num;
-        angleWaitVal = true;
         continue;
       }
-      if (angleIdx !== null && angleWaitVal) {
+      if (angleIdx !== null) {
         angles[angleIdx] = num;
         angleIdx = null;
-        angleWaitVal = false;
+        angleWord = false;
         continue;
       }
 
@@ -322,11 +340,6 @@ function parseLine(line) {
       }
       if (color) continue;
     }
-    // слово «угол ...» — начало задания угла (не «угольник»!)
-    if (cmd && cmd.kind === 'poly' && angleIdx === null && wd.startsWith('угол')) {
-      angleWaitVal = false;
-      continue;
-    }
     if (!coordMode && !moveMode && matchesStem(wd, ['координат'])) { coordMode = true; continue; }
     if (!moveMode && matchesStem(wd, ['перенес', 'перенос'])) {
       moveMode = true;
@@ -338,6 +351,7 @@ function parseLine(line) {
 
     dropped.push(wd);
   }
+  if (angleIdx !== null) notes.push(`не понял величину угла ${angleIdx}`);
 
   for (const num of bare) {
     if (w === null) w = num;
@@ -372,7 +386,7 @@ function parseLine(line) {
   }
 
   return {
-    cmd, color, x, y, w, h, extra, angles, polyNotes,
+    cmd, color, x, y, w, h, extra, angles, notes,
     move: moveMode, destX, destY, dur, mExtra,
     id: quoted.length ? quoted[0] : null,
     extraIds: quoted.slice(1),
@@ -384,8 +398,16 @@ function parseLine(line) {
 const DEF_SIZE = 90, MARGIN = 10;
 
 // Построение многоугольника по внутренним углам.
-// Вершина 1 (a[0]) — самая левая точка, счёт по часовой стрелке.
-function polygonByAngles(w, h, sides, anglesSpec, notes) {
+// СХЕМА:
+//   угол 1 — самый левый угол (у треугольника — левый конец основания);
+//   остальные углы — по часовой стрелке;
+//   у треугольника основание (сторона напротив угла 2) строго горизонтальное.
+//
+// Построение: замыкающая сторона (от последней вершины к первой) лежит
+// горизонтально, вершина 1 — её левый конец. Обход идёт по часовой стрелке,
+// поэтому у треугольника вершина 2 автоматически оказывается верхней.
+// Фигура строится сразу в финальной ориентации — никаких поворотов.
+function polygonByAngles(name, w, h, sides, anglesSpec, notes) {
   const targetSum = (sides - 2) * 180;
 
   const a = new Array(sides).fill(null);
@@ -393,77 +415,79 @@ function polygonByAngles(w, h, sides, anglesSpec, notes) {
   for (let i = 1; i <= sides; i++) {
     if (anglesSpec[i] !== undefined) { a[i - 1] = anglesSpec[i]; sumSpec += anglesSpec[i]; countSpec++; }
   }
-  if (countSpec === sides) {
-    if (Math.abs(sumSpec - targetSum) > 0.01) {
-      const k = targetSum / sumSpec;
-      for (let i = 0; i < sides; i++) a[i] = Math.round(a[i] * k * 10) / 10;
-      notes.push(`сумма углов не сходится (нужно ${targetSum}°), поправил пропорционально`);
+  for (const k of Object.keys(anglesSpec)) {
+    if (Number(k) > sides) {
+      notes.push(`у ${name} нет угла ${k} (их всего ${sides}) — этот угол не учтён`);
     }
-  } else if (countSpec > 0) {
+  }
+  if (countSpec === sides && Math.abs(sumSpec - targetSum) > 0.01) {
+    const k = targetSum / sumSpec;
+    for (let i = 0; i < sides; i++) a[i] = Math.round(a[i] * k * 10) / 10;
+    notes.push(`сумма углов не сходится (нужно ${targetSum}°), поправил пропорционально`);
+  } else if (countSpec > 0 && countSpec < sides) {
     const rest = (targetSum - sumSpec) / (sides - countSpec);
     if (rest <= 0) {
       notes.push('такие углы не сходятся, рисую правильный');
-      const e = targetSum / sides;
-      for (let i = 0; i < sides; i++) a[i] = e;
+      const e0 = targetSum / sides;
+      for (let i = 0; i < sides; i++) a[i] = e0;
     } else {
       for (let i = 0; i < sides; i++) {
         if (a[i] === null) a[i] = Math.round(rest * 10) / 10;
       }
     }
-  } else {
-    const e = targetSum / sides;
-    for (let i = 0; i < sides; i++) a[i] = e;
+  } else if (countSpec === 0) {
+    const e0 = targetSum / sides;
+    for (let i = 0; i < sides; i++) a[i] = e0;
+  }
+  for (let i = 0; i < sides; i++) {
+    if (a[i] <= 0 || a[i] >= 180) {
+      notes.push('угол не может быть 180° и больше — рисую правильный');
+      const e0 = targetSum / sides;
+      for (let j = 0; j < sides; j++) a[j] = e0;
+      break;
+    }
   }
 
   const D = Math.PI / 180;
-  const e = a.map(v => 180 - v);
 
-  // Направления сторон; обход получается по часовой стрелке (на экране)
+  // Направление стороны 1→2: наклон вверх под углом a1 от горизонтали.
+  // Дальше на каждой вершине поворот на внешний угол (180 − внутренний)
+  // по часовой стрелке. Замыкающая сторона получается ровно горизонтальной
+  // (сумма внешних углов всегда 360°) — это и есть основание.
   const dirs = [];
-  let heading = 0;
-  dirs.push([Math.cos(heading), Math.sin(heading)]);
-  for (let i = 1; i < sides; i++) {
-    heading += e[i] * D;
-    dirs.push([Math.cos(heading), Math.sin(heading)]);
+  let hd = -a[0] * D;
+  dirs.push([Math.cos(hd), Math.sin(hd)]);
+  for (let k = 1; k < sides; k++) {
+    hd += (180 - a[k]) * D;
+    dirs.push([Math.cos(hd), Math.sin(hd)]);
   }
 
   // Длины сторон: базово 1, первые две подгоняем, чтобы фигура замкнулась
-  let lens = new Array(sides).fill(1);
-  const b = [0, 0];
-  for (let i = 2; i < sides; i++) { b[0] -= dirs[i][0]; b[1] -= dirs[i][1]; }
-  const det = dirs[0][0] * dirs[1][1] - dirs[0][1] * dirs[1][0];
-  if (Math.abs(det) > 1e-9) {
-    const L1 = (b[0] * dirs[1][1] - b[1] * dirs[1][0]) / det;
-    const L2 = (dirs[0][0] * b[1] - dirs[0][1] * b[0]) / det;
-    if (L1 > 0 && L2 > 0) {
-      lens[0] = L1; lens[1] = L2;
-    } else {
-      notes.push('с такими углами стороны не сходятся ровно — нарисовал максимально близко');
+  const lens = new Array(sides).fill(1);
+  if (sides >= 3) {
+    let bx = 0, by = 0;
+    for (let k = 2; k < sides; k++) { bx -= dirs[k][0]; by -= dirs[k][1]; }
+    const det = dirs[0][0] * dirs[1][1] - dirs[0][1] * dirs[1][0];
+    if (Math.abs(det) > 1e-9) {
+      const L0 = (bx * dirs[1][1] - by * dirs[1][0]) / det;
+      const L1 = (dirs[0][0] * by - dirs[0][1] * bx) / det;
+      if (L0 > 0 && L1 > 0) {
+        lens[0] = L0; lens[1] = L1;
+      } else {
+        notes.push('с такими углами стороны не сходятся ровно — нарисовал максимально близко');
+      }
     }
   }
 
   const pts = [[0, 0]];
-  for (let i = 0; i < sides - 1; i++) {
+  for (let k = 0; k < sides - 1; k++) {
     const last = pts[pts.length - 1];
-    pts.push([last[0] + lens[i] * dirs[i][0], last[1] + lens[i] * dirs[i][1]]);
+    pts.push([last[0] + lens[k] * dirs[k][0], last[1] + lens[k] * dirs[k][1]]);
   }
-
-  // Доворот: вершина 1 становится самой левой точкой.
-  // Все прочие вершины относительно вершины 1 лежат в секторе меньше 180°,
-  // ставим центр сектора на направление «вправо».
-  const beta = pts.slice(1).map(([px, py]) => Math.atan2(py, px));
-  let mn = Math.min(...beta), mx = Math.max(...beta);
-  if (mx - mn > Math.PI) {
-    for (let i = 0; i < beta.length; i++) if (beta[i] < 0) beta[i] += 2 * Math.PI;
-    mn = Math.min(...beta); mx = Math.max(...beta);
-  }
-  const th = -(mn + mx) / 2;
-  const cosT = Math.cos(th), sinT = Math.sin(th);
-  const rot = pts.map(([px, py]) => [px * cosT - py * sinT, px * sinT + py * cosT]);
 
   // Вписывание в рамку с сохранением пропорций — углы не искажаются
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const [px, py] of rot) {
+  for (const [px, py] of pts) {
     if (px < minX) minX = px; if (px > maxX) maxX = px;
     if (py < minY) minY = py; if (py > maxY) maxY = py;
   }
@@ -471,10 +495,11 @@ function polygonByAngles(w, h, sides, anglesSpec, notes) {
   const scale = Math.min(w / sw, h / sh);
   const ox = w / 2 - (minX + maxX) / 2 * scale;
   const oy = h / 2 - (minY + maxY) / 2 * scale;
-  return rot.map(([px, py]) => [
+  const points = pts.map(([px, py]) => [
     Math.round((px * scale + ox) * 10) / 10,
     Math.round((py * scale + oy) * 10) / 10
   ]);
+  return { points, angles: a.map(v => Math.round(v * 10) / 10) };
 }
 
 function makeSvg(shape) {
@@ -489,7 +514,8 @@ function makeSvg(shape) {
   if (shape.tagType === 'ellipse') {
     return `<ellipse cx="${shape.x + shape.w / 2}" cy="${shape.y + shape.h / 2}" rx="${shape.w / 2}" ry="${shape.h / 2}"${idAttr}${fillAttr}/>`;
   }
-  const pts = shape.points;
+  const pts = shape.points.map(([px, py]) =>
+    [Math.round((px + shape.x) * 10) / 10, Math.round((py + shape.y) * 10) / 10]);
   return `<polygon points="${pts.map(q => q.join(',')).join(' ')}"${idAttr}${fillAttr}/>`;
 }
 
@@ -525,16 +551,25 @@ function compile(sizeW, sizeH) {
       const sw = p.w !== null ? Math.abs(p.w) : DEF_SIZE;
       const sh = p.h !== null ? Math.abs(p.h) : sw;
 
+      const hasAngles = Object.keys(p.angles).length > 0;
+      const usePoly = p.cmd.kind === 'poly' || hasAngles;
+      const polySides = p.cmd.kind === 'poly' ? p.cmd.sides : 4;
+
       const shape = {
         n, cmd: p.cmd, color: p.color,
         baseX: bx, baseY: by, x: bx, y: by,
         w: sw, h: sh, id: p.id,
         tagType: null, moves: [], anim: [], svg: '',
-        anglesSpec: p.angles, notes: p.polyNotes.slice()
+        finalAngles: null, notes: p.notes.slice()
       };
 
-      if (p.cmd.kind === 'poly') {
-        shape.points = polygonByAngles(sw, sh, p.cmd.sides, p.angles, shape.notes);
+      if (p.cmd.kind === 'rect' && hasAngles) {
+        shape.notes.push('с заданными углами это уже четырёхугольник');
+      }
+      if (usePoly) {
+        const res = polygonByAngles(p.cmd.name, sw, sh, polySides, p.angles, shape.notes);
+        shape.points = res.points;
+        shape.finalAngles = res.angles;
       }
 
       if (p.id) idMap[p.id] = shape;
@@ -573,9 +608,9 @@ function compile(sizeW, sizeH) {
 
   let totalMs = 0;
   for (const s of shapes) {
-    s.tagType = s.cmd.kind === 'rect' ? 'rect'
-              : s.cmd.kind === 'round' ? (s.w !== s.h ? 'ellipse' : 'circle')
-              : 'polygon';
+    s.tagType = s.points ? 'polygon'
+              : s.cmd.kind === 'rect' ? 'rect'
+              : (s.w !== s.h ? 'ellipse' : 'circle');
     let cx = s.baseX, cy = s.baseY, acc = 0;
     for (const m of s.moves) {
       s.anim.push({ fromX: cx, fromY: cy, toX: m.toX, toY: m.toY, start: acc, dur: m.dur * 1000 });
@@ -591,9 +626,8 @@ function compile(sizeW, sizeH) {
     let text = `Строка ${s.n}: ${s.cmd.name} ${s.w} на ${s.h}`;
     if (s.id) text += `, id «${s.id}»`;
     if (s.anim.length) text += `, точка ${s.baseX}, ${s.baseY}`;
-    const angleKeys = Object.keys(s.anglesSpec);
-    if (angleKeys.length) {
-      text += `, углы: ` + angleKeys.map(k => `${k} = ${s.anglesSpec[k]}°`).join(', ');
+    if (s.finalAngles) {
+      text += `, углы: ` + s.finalAngles.map((v, i) => `${i + 1} = ${v}°`).join(', ');
     }
     for (const m of s.moves) text += `, ${moveText(m)}`;
     for (const note of s.notes) text += `  (${note})`;
@@ -626,9 +660,9 @@ function drawShapeOnCanvas(ctx, shape, x, y) {
   } else {
     const pts = shape.points;
     ctx.beginPath();
-    ctx.moveTo(pts[0][0] + x - shape.x, pts[0][1] + y - shape.y);
+    ctx.moveTo(pts[0][0] + x, pts[0][1] + y);
     for (let i = 1; i < pts.length; i++) {
-      ctx.lineTo(pts[i][0] + x - shape.x, pts[i][1] + y - shape.y);
+      ctx.lineTo(pts[i][0] + x, pts[i][1] + y);
     }
     ctx.closePath();
     ctx.fill();
