@@ -140,7 +140,6 @@
 
 <script>
 // ===== Словарь языка =====
-// kind: rect — по ширине и высоте, round — круг/эллипс, poly — многоугольник
 const COMMANDS = [
   { name: 'квадрат',       stems: ['квадр'],   kind: 'rect' },
   { name: 'прямоугольник', stems: ['прямоуг'], kind: 'rect' },
@@ -166,9 +165,14 @@ const COLORS = [
   { name: 'серый',      stems: ['сер'],                    hex: '#808080' }
 ];
 
+const STOPWORDS = new Set([
+  'на', 'в', 'во', 'из', 'от', 'до', 'по', 'к', 'и', 'за', 'у', 'при', 'с', 'со'
+]);
+
 const stage = document.getElementById('stage');
 const cv    = document.getElementById('cv');
 const win   = document.getElementById('runwin');
+const codeEl = document.getElementById('code');
 
 let hasRun = false;
 
@@ -195,28 +199,59 @@ function matchesStem(word, stems) {
   return stems.some(s => word.startsWith(s) || lev(word, s) <= stemTolerance(s));
 }
 
-// ===== Разбор строки: 1 строка = 1 объект =====
-// ПРАВИЛО ЧИСЕЛ:
-//   босые числа            → размер (первое длина, второе высота)
-//   x/икс 5, y/игрек 7     → координаты по осям
-//   «координатах 5 7»      → координаты
+// Число с единицей времени — слитно или раздельно:
+// «2с», «2c» (латинская), «0,5сек», «3секунды», «2 с», «4 секунды»
+function splitNumUnit(t) {
+  const m = t.match(/^(-?\d+(?:[.,]\d+)?)(с|c|сек|cек|секунд\w*|cекунд\w*)?$/i);
+  if (!m) return null;
+  return { num: parseFloat(m[1].replace(',', '.')), sec: !!m[2] };
+}
+
+// Отдельная единица времени: «с», «сек», «секунды» — к числу слева
+const isSecUnit = t => /^(с|c|сек|cек|секунд\w*|cекунд\w*)$/i.test(t);
+
+// ===== Разбор строки: 1 строка = 1 команда =====
+// Числа ДО «перенести»: босые — размер, x/y и «координатах» — координаты.
+// Числа ПОСЛЕ «перенести»: куда двигать; число с «с»/«секунд» — время.
 function parseLine(line) {
-  const clean = line.toLowerCase().replace(/ё/g, 'е');
-  const words = clean.replace(/[^а-яa-z0-9\s]/gi, ' ').split(/\s+/).filter(Boolean);
+  const quoted = [];
+  line.replace(/"([^"]*)"/g, (_, id) => { quoted.push(id.trim()); return _; });
+
+  const clean = line.replace(/"[^"]*"/g, ' ').toLowerCase().replace(/ё/g, 'е');
+  const words = clean.replace(/[^а-яa-z0-9\s.-]/gi, ' ').split(/\s+/).filter(Boolean);
   const dropped = [];
   let cmd = null, color = null;
   let x = null, y = null, w = null, h = null;
   let marker = null;
   let coordMode = false;
+  let moveMode = false;
+  let preMoveWords = null;
   const bare = [];
   const extra = [];
+  const moveTokens = [];
 
-  for (const w_ of words) {
-    if (w_ === 'x' || w_ === 'икс') { marker = 'x'; continue; }
-    if (w_ === 'y' || w_ === 'игрек') { marker = 'y'; continue; }
+  for (const wd of words) {
+    if (STOPWORDS.has(wd)) continue;
 
-    if (/^-?\d+$/.test(w_)) {
-      const num = parseInt(w_, 10);
+    if (wd === 'x' || wd === 'икс') {
+      if (moveMode) moveTokens.push({ marker: 'x' }); else marker = 'x';
+      continue;
+    }
+    if (wd === 'y' || wd === 'игрек') {
+      if (moveMode) moveTokens.push({ marker: 'y' }); else marker = 'y';
+      continue;
+    }
+
+    // Число — возможно, сразу с единицей времени: «2с»
+    const numInfo = splitNumUnit(wd);
+    if (numInfo) {
+      const num = numInfo.num;
+      if (numInfo.sec && moveMode) {
+        moveTokens.push({ num });
+        moveTokens.push({ sec: true });
+        continue;
+      }
+      if (moveMode) { moveTokens.push({ num }); continue; }
       if (marker === 'x') { x = num; marker = null; }
       else if (marker === 'y') { y = num; marker = null; }
       else if (coordMode) {
@@ -228,31 +263,77 @@ function parseLine(line) {
       continue;
     }
 
+    // Отдельная единица времени: «2 с», «4 секунды»
+    if (moveMode && isSecUnit(wd)) {
+      moveTokens.push({ sec: true });
+      continue;
+    }
+
     if (!cmd) {
       for (const c of COMMANDS) {
-        if (matchesStem(w_, c.stems)) { cmd = c; break; }
+        if (matchesStem(wd, c.stems)) { cmd = c; break; }
       }
       if (cmd) continue;
     }
     if (!color) {
       for (const col of COLORS) {
-        if (matchesStem(w_, col.stems)) { color = col; break; }
+        if (matchesStem(wd, col.stems)) { color = col; break; }
       }
       if (color) continue;
     }
-    if (!coordMode && matchesStem(w_, ['координат'])) { coordMode = true; continue; }
+    if (!coordMode && !moveMode && matchesStem(wd, ['координат'])) { coordMode = true; continue; }
+    if (!moveMode && matchesStem(wd, ['перенес', 'перенос'])) {
+      moveMode = true;
+      coordMode = false;
+      marker = null;
+      preMoveWords = dropped.slice();
+      continue;
+    }
 
-    dropped.push(w_);
+    dropped.push(wd);
   }
 
-  // Босые числа — размер: первое длина, второе высота
   for (const num of bare) {
     if (w === null) w = num;
     else if (h === null) h = num;
     else extra.push(num);
   }
 
-  return { cmd, color, x, y, w, h, coordMode, extra, dropped };
+  // Разбор чисел после «перенести»
+  let destX = null, destY = null, dur = null;
+  const mExtra = [];
+  {
+    const mnums = [];
+    let dm = null;
+    for (const t of moveTokens) {
+      if (t.marker) { dm = t.marker; continue; }
+      if (t.sec) {
+        for (let i = mnums.length - 1; i >= 0; i--) {
+          if (!mnums[i].isDur) { mnums[i].isDur = true; break; }
+        }
+        continue;
+      }
+      mnums.push({ v: t.num, axis: dm, isDur: false });
+      dm = null;
+    }
+    for (const item of mnums) {
+      if (item.isDur) { dur = item.v; continue; }
+      if (item.axis === 'x') destX = item.v;
+      else if (item.axis === 'y') destY = item.v;
+      else if (destX === null) destX = item.v;
+      else if (destY === null) destY = item.v;
+      else mExtra.push(item.v);
+    }
+  }
+
+  return {
+    cmd, color, x, y, w, h, extra,
+    move: moveMode, destX, destY, dur, mExtra,
+    id: quoted.length ? quoted[0] : null,
+    extraIds: quoted.slice(1),
+    idTarget: (preMoveWords && preMoveWords.length) ? preMoveWords[0] : null,
+    dropped
+  };
 }
 
 const DEF_SIZE = 90, MARGIN = 10;
@@ -270,94 +351,174 @@ function polygonPoints(cx, cy, w, h, sides) {
   return pts;
 }
 
-// ===== Компиляция: текст → список объектов с тегами =====
+function makeSvg(shape) {
+  const fillAttr = shape.color ? ` fill="${shape.color.hex}"` : '';
+  const idAttr = shape.id ? ` id="${shape.id}"` : '';
+  if (shape.tagType === 'rect') {
+    return `<rect x="${shape.x}" y="${shape.y}" width="${shape.w}" height="${shape.h}"${idAttr}${fillAttr}/>`;
+  }
+  if (shape.tagType === 'circle') {
+    return `<circle cx="${shape.x + shape.w / 2}" cy="${shape.y + shape.h / 2}" r="${shape.w / 2}"${idAttr}${fillAttr}/>`;
+  }
+  if (shape.tagType === 'ellipse') {
+    return `<ellipse cx="${shape.x + shape.w / 2}" cy="${shape.y + shape.h / 2}" rx="${shape.w / 2}" ry="${shape.h / 2}"${idAttr}${fillAttr}/>`;
+  }
+  const pts = polygonPoints(shape.x + shape.w / 2, shape.y + shape.h / 2, shape.w, shape.h, shape.cmd.sides);
+  return `<polygon points="${pts.map(q => q.join(',')).join(' ')}"${idAttr}${fillAttr}/>`;
+}
+
+function moveText(m) {
+  return `перенос в ${m.toX}, ${m.toY}${m.dur ? ' за ' + m.dur + ' с' : ''}`;
+}
+
+// ===== Компиляция: текст → объекты, движения, лог =====
 function compile(sizeW, sizeH) {
   const shapes = [];
-  const lines = document.getElementById('code').value.split('\n');
+  const idMap = {};
+  const rows = [];
+  const pendingMoves = [];
+  const lines = codeEl.value.split('\n');
   let n = 0;
+
   for (const raw of lines) {
     if (!raw.trim()) continue;
     n++;
     const p = parseLine(raw);
-    if (!p.cmd) {
-      shapes.push({ error: true, n, dropped: p.dropped });
-      continue;
-    }
 
-    // Координаты явные — только если обе оси заданы после команды
-    const explicit = (p.x !== null && p.y !== null);
-    let px, py;
-    if (explicit) {
-      px = p.x; py = p.y;
-    } else {
-      const index = shapes.filter(s => !s.error).length;
-      const cell = DEF_SIZE + MARGIN;
-      const cols = Math.max(1, Math.floor((sizeW - MARGIN) / cell));
-      px = MARGIN + (index % cols) * cell;
-      py = MARGIN + Math.floor(index / cols) * cell;
-    }
-
-    // Размер: босые числа. Первое — длина, второе — высота
-    const sw = p.w !== null ? Math.abs(p.w) : DEF_SIZE;
-    const sh = p.h !== null ? Math.abs(p.h) : sw;
-
-    const hex = p.color ? p.color.hex : '#000000';
-    const fillAttr = p.color ? ` fill="${hex}"` : '';
-
-    let svg, tagType;
-    if (p.cmd.kind === 'rect') {
-      tagType = 'rect';
-      svg = `<rect x="${px}" y="${py}" width="${sw}" height="${sh}"${fillAttr}/>`;
-    } else if (p.cmd.kind === 'round') {
-      if (sw !== sh) {
-        tagType = 'ellipse';
-        svg = `<ellipse cx="${px + sw / 2}" cy="${py + sh / 2}" rx="${sw / 2}" ry="${sh / 2}"${fillAttr}/>`;
+    if (p.cmd) {
+      const explicit = (p.x !== null && p.y !== null);
+      let bx, by;
+      if (explicit) {
+        bx = p.x; by = p.y;
       } else {
-        tagType = 'circle';
-        svg = `<circle cx="${px + sw / 2}" cy="${py + sh / 2}" r="${sw / 2}"${fillAttr}/>`;
+        const cell = DEF_SIZE + MARGIN;
+        const cols = Math.max(1, Math.floor((sizeW - MARGIN) / cell));
+        bx = MARGIN + (shapes.length % cols) * cell;
+        by = MARGIN + Math.floor(shapes.length / cols) * cell;
+      }
+      const sw = p.w !== null ? Math.abs(p.w) : DEF_SIZE;
+      const sh = p.h !== null ? Math.abs(p.h) : sw;
+
+      const shape = {
+        n, cmd: p.cmd, color: p.color,
+        baseX: bx, baseY: by, x: bx, y: by,
+        w: sw, h: sh, id: p.id,
+        tagType: null, moves: [], anim: [], svg: ''
+      };
+      if (p.id) idMap[p.id] = shape;
+
+      if (p.move) {
+        if (p.destX !== null && p.destY !== null) {
+          shape.moves.push({ toX: p.destX, toY: p.destY, dur: Math.max(0, p.dur || 0) });
+        } else {
+          rows.push({ n, cls: 'bad', text: `Строка ${n}: не понял, куда перенести` });
+        }
+      }
+      shapes.push(shape);
+    } else if (p.move) {
+      const targetId = p.id || p.idTarget;
+      if (!targetId) {
+        rows.push({ n, cls: 'bad', text: `Строка ${n}: не понял, какой объект перенести — напиши его имя` });
+      } else if (p.destX === null || p.destY === null) {
+        rows.push({ n, cls: 'bad', text: `Строка ${n}: не понял, куда перенести «${targetId}»` });
+      } else {
+        pendingMoves.push({ n, targetId, destX: p.destX, destY: p.destY, dur: Math.max(0, p.dur || 0) });
       }
     } else {
-      tagType = 'polygon';
-      const pts = polygonPoints(px + sw / 2, py + sh / 2, sw, sh, p.cmd.sides);
-      svg = `<polygon points="${pts.map(q => q.join(',')).join(' ')}"${fillAttr}/>`;
+      const dropText = p.dropped.length ? ` (выкинуто: «${p.dropped.join(', ')}»)` : '';
+      rows.push({ n, cls: 'bad', text: `Строка ${n}: не понял ни одного слова${dropText}` });
     }
-
-    shapes.push({
-      error: false, n, cmd: p.cmd, color: p.color,
-      x: px, y: py, w: sw, h: sh, explicit, tagType,
-      extra: p.extra, dropped: p.dropped, svg
-    });
   }
-  return shapes;
+
+  for (const m of pendingMoves) {
+    const s = idMap[m.targetId];
+    if (!s) {
+      rows.push({ n: m.n, cls: 'bad', text: `Строка ${m.n}: нет объекта «${m.targetId}»` });
+      continue;
+    }
+    s.moves.push({ toX: m.destX, toY: m.destY, dur: m.dur });
+  }
+
+  let totalMs = 0;
+  for (const s of shapes) {
+    s.tagType = s.cmd.kind === 'rect' ? 'rect'
+              : s.cmd.kind === 'round' ? (s.w !== s.h ? 'ellipse' : 'circle')
+              : 'polygon';
+    let cx = s.baseX, cy = s.baseY, acc = 0;
+    for (const m of s.moves) {
+      s.anim.push({ fromX: cx, fromY: cy, toX: m.toX, toY: m.toY, start: acc, dur: m.dur * 1000 });
+      cx = m.toX; cy = m.toY;
+      acc += m.dur * 1000;
+    }
+    s.x = cx; s.y = cy;
+    s.svg = makeSvg(s);
+    totalMs = Math.max(totalMs, acc);
+  }
+
+  for (const s of shapes) {
+    let text = `Строка ${s.n}: ${s.cmd.name} ${s.w} на ${s.h}`;
+    if (s.id) text += `, id «${s.id}»`;
+    if (s.anim.length) text += `, точка ${s.baseX}, ${s.baseY}`;
+    for (const m of s.moves) text += `, ${moveText(m)}`;
+    if (rows.some(r => r.n === s.n)) continue;
+    rows.push({ n: s.n, cls: 'ok', text });
+  }
+  rows.sort((a, b) => a.n - b.n);
+
+  return { shapes, rows, totalMs };
 }
 
 function buildHtml(sizeW, sizeH) {
-  const shapes = compile(sizeW, sizeH);
-  const tags = shapes.filter(s => !s.error).map(s => '  ' + s.svg).join('\n');
+  const { shapes } = compile(sizeW, sizeH);
+  const tags = shapes.map(s => '  ' + s.svg).join('\n');
   return '<svg width="' + sizeW + '" height="' + sizeH + '">\n' + tags + '\n</svg>';
 }
 
-function drawShapeOnCanvas(ctx, shape) {
+function drawShapeOnCanvas(ctx, shape, x, y) {
   ctx.fillStyle = shape.color ? shape.color.hex : '#000000';
   if (shape.tagType === 'rect') {
-    ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
+    ctx.fillRect(x, y, shape.w, shape.h);
   } else if (shape.tagType === 'circle') {
     ctx.beginPath();
-    ctx.arc(shape.x + shape.w / 2, shape.y + shape.h / 2, shape.w / 2, 0, Math.PI * 2);
+    ctx.arc(x + shape.w / 2, y + shape.h / 2, shape.w / 2, 0, Math.PI * 2);
     ctx.fill();
   } else if (shape.tagType === 'ellipse') {
     ctx.beginPath();
-    ctx.ellipse(shape.x + shape.w / 2, shape.y + shape.h / 2,
-                shape.w / 2, shape.h / 2, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + shape.w / 2, y + shape.h / 2, shape.w / 2, shape.h / 2, 0, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    const nums = shape.svg.match(/points="([^"]+)"/)[1].split(' ')
-      .map(q => q.split(',').map(Number));
+    const pts = polygonPoints(x + shape.w / 2, y + shape.h / 2, shape.w, shape.h, shape.cmd.sides);
     ctx.beginPath();
-    ctx.moveTo(nums[0][0], nums[0][1]);
-    for (let i = 1; i < nums.length; i++) ctx.lineTo(nums[i][0], nums[i][1]);
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.closePath();
     ctx.fill();
+  }
+}
+
+function shapePosAt(shape, t) {
+  if (!shape.anim.length) return { x: shape.x, y: shape.y };
+  let cx = shape.anim[0].fromX, cy = shape.anim[0].fromY;
+  for (const a of shape.anim) {
+    if (t >= a.start + a.dur) { cx = a.toX; cy = a.toY; continue; }
+    if (t > a.start) {
+      const k = a.dur ? (t - a.start) / a.dur : 1;
+      cx = a.fromX + (a.toX - a.fromX) * k;
+      cy = a.fromY + (a.toY - a.fromY) * k;
+    }
+    break;
+  }
+  return { x: cx, y: cy };
+}
+
+function renderLog(rows) {
+  const log = document.getElementById('log');
+  log.innerHTML = '';
+  for (const r of rows) {
+    const row = document.createElement('div');
+    row.className = r.cls;
+    row.textContent = r.text;
+    log.appendChild(row);
   }
 }
 
@@ -369,33 +530,29 @@ function runProgram() {
     cv.height = stage.clientHeight;
 
     const ctx = cv.getContext('2d');
-    ctx.clearRect(0, 0, cv.width, cv.height);
+    const { shapes, rows, totalMs } = compile(cv.width, cv.height);
+    renderLog(rows);
+    hasRun = true;
 
-    const shapes = compile(cv.width, cv.height);
-    const log = document.getElementById('log');
-    log.innerHTML = '';
-
-    for (const s of shapes) {
-      const row = document.createElement('div');
-      if (s.error) {
-        const dropText = s.dropped.length
-          ? `  (выкинуто: «${s.dropped.join(', ')}»)` : '';
-        row.className = 'bad';
-        row.textContent = `Строка ${s.n}: не понял ни одного слова${dropText}`;
-      } else {
-        drawShapeOnCanvas(ctx, s);
-        row.className = 'ok';
-        let text = `Строка ${s.n}: ${s.cmd.name} ${s.w} на ${s.h}`;
-        if (s.explicit) text += `, точка ${s.x}, ${s.y}`;
-        if (s.extra.length) text += `  (лишние числа выкинуты: ${s.extra.join(', ')})`;
-        const dropText = s.dropped.length
-          ? `  (выкинуто: «${s.dropped.join(', ')}»)` : '';
-        row.textContent = text + dropText;
+    function drawAll(t) {
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      for (const s of shapes) {
+        const pos = shapePosAt(s, t);
+        drawShapeOnCanvas(ctx, s, pos.x, pos.y);
       }
-      log.appendChild(row);
     }
 
-    hasRun = true;
+    if (totalMs > 0) {
+      const t0 = performance.now();
+      function frame(now) {
+        const t = now - t0;
+        drawAll(Math.min(t, totalMs));
+        if (t < totalMs) requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    } else {
+      drawAll(0);
+    }
   });
 }
 
@@ -403,6 +560,32 @@ document.getElementById('runBtn').onclick = runProgram;
 
 document.getElementById('closewin').onclick = () =>
   win.classList.remove('open');
+
+// ===== Автозакрытие кавычек =====
+function handleQuote(start, end) {
+  if (start !== end) {
+    const sel = codeEl.value.slice(start, end);
+    codeEl.setRangeText('"' + sel + '"', start, end, 'end');
+  } else if (codeEl.value[start] === '"') {
+    codeEl.selectionStart = codeEl.selectionEnd = start + 1;
+  } else {
+    codeEl.setRangeText('""', start, start, 'end');
+    codeEl.selectionStart = codeEl.selectionEnd = start + 1;
+  }
+}
+
+codeEl.addEventListener('beforeinput', e => {
+  if (e.inputType === 'insertText' && e.data === '"') {
+    e.preventDefault();
+    handleQuote(codeEl.selectionStart, codeEl.selectionEnd);
+  }
+});
+
+codeEl.addEventListener('keydown', e => {
+  if (e.key !== '"') return;
+  e.preventDefault();
+  handleQuote(codeEl.selectionStart, codeEl.selectionEnd);
+});
 
 document.getElementById('showBtn').onclick = () => {
   const w = hasRun ? cv.width : 600;
@@ -420,8 +603,7 @@ document.getElementById('copyBtn').onclick = () =>
   navigator.clipboard.writeText(document.getElementById('htmlcode').textContent);
 
 document.getElementById('saveBtn').onclick = () => {
-  const blob = new Blob([document.getElementById('code').value],
-                        { type: 'text/plain;charset=utf-8' });
+  const blob = new Blob([codeEl.value], { type: 'text/plain;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'программа.вэл';
