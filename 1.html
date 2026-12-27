@@ -251,7 +251,6 @@ function parseLine(line) {
   for (const wd of words) {
     if (typeof wd !== 'string') {
       if (wd.poly >= 3) {
-        // «4 угол — это 4угольник»: цифра перед «угол» задаёт команду
         if (cmd && cmd.kind === 'poly' && cmd.sides === wd.poly) {
           // повтор той же команды — не мешает
         } else {
@@ -403,10 +402,9 @@ const DEF_SIZE = 90, MARGIN = 10;
 //   остальные углы — по часовой стрелке;
 //   у треугольника основание (сторона напротив угла 2) строго горизонтальное.
 //
-// Построение: замыкающая сторона (от последней вершины к первой) лежит
-// горизонтально, вершина 1 — её левый конец. Обход идёт по часовой стрелке,
-// поэтому у треугольника вершина 2 автоматически оказывается верхней.
-// Фигура строится сразу в финальной ориентации — никаких поворотов.
+// Длины сторон: базово все 1, а подгоняются две стороны, СОСЕДНИЕ с самым
+// острым из заданных углов. Если решить не удалось — пробуются пары вокруг
+// остальных заданных углов, потом стороны 1 и 2.
 function polygonByAngles(name, w, h, sides, anglesSpec, notes) {
   const targetSum = (sides - 2) * 180;
 
@@ -462,21 +460,37 @@ function polygonByAngles(name, w, h, sides, anglesSpec, notes) {
     dirs.push([Math.cos(hd), Math.sin(hd)]);
   }
 
-  // Длины сторон: базово 1, первые две подгоняем, чтобы фигура замкнулась
+  // Кандидаты на подгон: пары сторон вокруг каждого заданного угла,
+  // сначала самый острый; без заданных углов — стороны 1 и 2.
   const lens = new Array(sides).fill(1);
-  if (sides >= 3) {
+  const specList = Object.keys(anglesSpec)
+    .map(Number)
+    .filter(k => k >= 1 && k <= sides)
+    .map(k => ({ k, v: a[k - 1] }))
+    .sort((p1, p2) => p1.v - p2.v);
+  const candidates = specList.map(s => [(s.k - 2 + sides) % sides, (s.k - 1) % sides]);
+  if (!candidates.length) candidates.push([0, 1]);
+
+  let solved = false;
+  for (const [p, q] of candidates) {
+    if (p === q) continue;
     let bx = 0, by = 0;
-    for (let k = 2; k < sides; k++) { bx -= dirs[k][0]; by -= dirs[k][1]; }
-    const det = dirs[0][0] * dirs[1][1] - dirs[0][1] * dirs[1][0];
-    if (Math.abs(det) > 1e-9) {
-      const L0 = (bx * dirs[1][1] - by * dirs[1][0]) / det;
-      const L1 = (dirs[0][0] * by - dirs[0][1] * bx) / det;
-      if (L0 > 0 && L1 > 0) {
-        lens[0] = L0; lens[1] = L1;
-      } else {
-        notes.push('с такими углами стороны не сходятся ровно — нарисовал максимально близко');
-      }
+    for (let i = 0; i < sides; i++) {
+      if (i === p || i === q) continue;
+      bx -= dirs[i][0]; by -= dirs[i][1];
     }
+    const det = dirs[p][0] * dirs[q][1] - dirs[p][1] * dirs[q][0];
+    if (Math.abs(det) < 1e-9) continue;
+    const Lp = (bx * dirs[q][1] - by * dirs[q][0]) / det;
+    const Lq = (dirs[p][0] * by - dirs[p][1] * bx) / det;
+    if (Lp > 1e-6 && Lq > 1e-6) {
+      lens[p] = Lp; lens[q] = Lq;
+      solved = true;
+      break;
+    }
+  }
+  if (!solved) {
+    notes.push('с такими углами стороны не сходятся ровно — нарисовал максимально близко');
   }
 
   const pts = [[0, 0]];
