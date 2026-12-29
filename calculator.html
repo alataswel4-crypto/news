@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Калькулятор PRO</title>
+<style>
+:root{
+  --bg:#0d1017; --bg2:#0a0c11; --panel:#161b24; --panel2:#1d2430; --panel3:#232c3b;
+  --line:#2a3345; --text:#e9edf5; --muted:#8b95a9;
+  --accent:#4f8cff; --accent-soft:rgba(79,140,255,.14);
+  --op:#38bdf8; --warn:#ff6b6b; --eq:#4f8cff; --ok:#3ddc97;
+  --shadow:0 12px 34px rgba(0,0,0,.38);
+}
+html[data-theme="light"]{
+  --bg:#eef1f6; --bg2:#e6eaf2; --panel:#ffffff; --panel2:#f3f6fb; --panel3:#e9eef6;
+  --line:#dce3ee; --text:#1b2334; --muted:#5d6880;
+  --accent:#2f6fed; --accent-soft:rgba(47,111,237,.10);
+  --op:#0284c7; --warn:#dc3b44; --eq:#2f6fed; --ok:#158f56;
+  --shadow:0 10px 26px rgba(30,45,80,.10);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:
+    radial-gradient(900px 480px at 85% -10%, rgba(79,140,255,.10), transparent 60%),
+    radial-gradient(700px 420px at -10% 110%, rgba(56,189,248,.07), transparent 60%),
+    var(--bg);
+  color:var(--text);
+  font-family:"PT Sans", "Segoe UI", Arial, sans-serif;
+  min-height:100vh;
+  -webkit-font-smoothing:antialiased;
+}
+.app{max-width:1180px;margin:0 auto;padding:22px 18px 44px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.25rem;letter-spacing:.2px}
+.brand svg{width:28px;height:28px;flex:none}
+.brand .pro{
+  font-size:.68rem;letter-spacing:1.5px;padding:3px 8px;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent);border:1px solid var(--line);vertical-align:2px;
+}
+.icon-btn{
+  width:40px;height:40px;border-radius:11px;border:1px solid var(--line);
+  background:var(--panel);color:var(--text);cursor:pointer;display:grid;place-items:center;
+  transition:border-color .18s, transform .18s;
+}
+.icon-btn:hover{border-color:var(--accent);transform:translateY(-1px)}
+.icon-btn svg{width:19px;height:19px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.tab{
+  border:1px solid var(--line);background:var(--panel);color:var(--muted);
+  padding:9px 18px;border-radius:999px;cursor:pointer;font:inherit;font-size:.95rem;
+  transition:color .18s,border-color .18s,background .18s;
+}
+.tab:hover{color:var(--text);border-color:var(--accent)}
+.tab.active{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+.panel{
+  background:var(--panel);border:1px solid var(--line);border-radius:18px;
+  box-shadow:var(--shadow);overflow:hidden;
+}
+.panel-head{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px;border-bottom:1px solid var(--line);
+  font-weight:700;font-size:.95rem;letter-spacing:.3px;
+}
+.mini-btn{
+  border:1px solid var(--line);background:transparent;color:var(--muted);
+  border-radius:8px;padding:4px 10px;cursor:pointer;font:inherit;font-size:.8rem;
+  transition:color .15s,border-color .15s;
+}
+.mini-btn:hover{color:var(--warn);border-color:var(--warn)}
+.statusline{display:flex;gap:8px;padding:12px 16px 0;min-height:34px}
+.chip{
+  font-size:.72rem;letter-spacing:1px;padding:3px 10px;border-radius:999px;
+  border:1px solid var(--line);color:var(--muted);background:var(--panel2);
+}
+.chip.clickable{cursor:pointer;transition:border-color .15s,color .15s}
+.chip.clickable:hover{border-color:var(--accent);color:var(--accent)}
+.chip.on{color:var(--ok);border-color:var(--ok)}
+.display{padding:10px 18px 6px}
+.display input{
+  width:100%;background:transparent;border:0;outline:none;color:var(--muted);
+  font-family:ui-monospace,"Cascadia Mono",Consolas,"PT Mono",monospace;
+  font-size:1.45rem;text-align:right;padding:10px 0 4px;
+}
+.display input:focus{color:var(--text)}
+.display input::placeholder{color:var(--muted);opacity:.6}
+.result{
+  text-align:right;font-family:ui-monospace,"Cascadia Mono",Consolas,"PT Mono",monospace;
+  font-size:2.35rem;font-weight:700;padding:2px 0 12px;min-height:56px;
+  word-break:break-all;transition:color .15s;
+}
+.result.flash{color:var(--ok)}
+.result.err{color:var(--warn);font-size:1.05rem;font-weight:400}
+.pad{padding:6px 14px 16px}
+.sci-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:8px}
+.main-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.btn{
+  height:54px;border-radius:13px;border:1px solid var(--line);
+  background:var(--panel2);color:var(--text);cursor:pointer;font:inherit;font-size:1.12rem;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;
+  transition:border-color .16s, transform .16s, background .16s, box-shadow .16s;
+  position:relative;
+}
+.btn:hover{border-color:var(--accent);transform:translateY(-1px)}
+.btn:active{transform:scale(.96)}
+.btn:disabled{opacity:.35;cursor:default;transform:none}
+.btn:disabled:hover{border-color:var(--line)}
+.btn .bl{font-size:1.08rem}
+.btn .bs{font-size:.62rem;color:var(--muted);position:absolute;top:5px;right:8px;letter-spacing:.5px}
+.btn.fn{background:var(--panel3);font-size:.98rem;color:var(--muted)}
+.btn.fn:hover{color:var(--text)}
+.btn.op{color:var(--op);font-size:1.3rem;background:var(--panel2)}
+.btn.warn{color:var(--warn)}
+.btn.eq{background:var(--eq);border-color:var(--eq);color:#fff;font-size:1.35rem}
+.btn.eq:hover{filter:brightness(1.08)}
+.btn.wide{grid-column:span 3}
+body:not(.motion-off) .btn{will-change:transform}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important;animation:none!important}
+}
+.side-col{display:grid;gap:16px}
+.history-list{list-style:none;margin:0;padding:6px 10px 12px;max-height:340px;overflow-y:auto}
+.history-list li{
+  padding:9px 10px;border-radius:10px;cursor:pointer;transition:background .15s;
+  border-bottom:1px solid var(--line);
+}
+.history-list li:last-child{border-bottom:0}
+.history-list li:hover{background:var(--panel2)}
+.history-list .he{font-family:ui-monospace,Consolas,monospace;font-size:.8rem;color:var(--muted);word-break:break-all}
+.history-list .hr{font-family:ui-monospace,Consolas,monospace;font-size:1.05rem;font-weight:700;word-break:break-all}
+.history-list .empty{color:var(--muted);font-size:.85rem;cursor:default;border:0}
+.history-list .empty:hover{background:transparent}
+.mem-body{padding:12px 16px 16px;display:grid;gap:10px}
+.mem-value{
+  font-family:ui-monospace,Consolas,monospace;font-size:1.35rem;font-weight:700;
+  background:var(--panel2);border:1px solid var(--line);border-radius:11px;
+  padding:10px 12px;min-height:44px;word-break:break-all;
+}
+.mem-btns{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
+.mem-btns .btn{height:40px;font-size:.9rem}
+/* ---- программист ---- */
+.bases{padding:6px 14px 4px;display:grid;gap:6px}
+.base-row{
+  display:flex;align-items:baseline;gap:12px;padding:8px 12px;border-radius:11px;
+  border:1px solid var(--line);background:var(--panel2);cursor:pointer;
+  transition:border-color .15s,background .15s;
+}
+.base-row:hover{border-color:var(--accent)}
+.base-row.active{border-color:var(--accent);background:var(--accent-soft)}
+.base-row .bl{font-size:.72rem;letter-spacing:1.5px;color:var(--muted);width:38px;flex:none;font-weight:700}
+.base-row .bv{
+  font-family:ui-monospace,Consolas,monospace;font-size:1.02rem;word-break:break-all;
+  text-align:right;flex:1;
+}
+.prog-note{padding:4px 18px 10px;color:var(--muted);font-size:.78rem}
+/* ---- конвертер ---- */
+.conv-body{padding:14px 18px 20px;display:grid;gap:14px}
+.cat-chips{display:flex;gap:7px;flex-wrap:wrap}
+.cat-chip{
+  border:1px solid var(--line);background:var(--panel2);color:var(--muted);
+  padding:6px 13px;border-radius:999px;cursor:pointer;font:inherit;font-size:.85rem;
+  transition:color .15s,border-color .15s,background .15s;
+}
+.cat-chip:hover{color:var(--text)}
+.cat-chip.active{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.conv-grid{display:grid;grid-template-columns:1fr 34px;gap:10px;align-items:center}
+.conv-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.field{
+  background:var(--panel2);border:1px solid var(--line);border-radius:12px;
+  padding:8px 12px;display:flex;flex-direction:column;gap:4px;
+}
+.field label{font-size:.72rem;letter-spacing:1px;color:var(--muted)}
+.field input,.field select{
+  background:transparent;border:0;outline:none;color:var(--text);font:inherit;
+  font-family:ui-monospace,Consolas,monospace;font-size:1.15rem;width:100%;
+}
+.field select option{background:var(--panel);color:var(--text)}
+.conv-result{
+  font-family:ui-monospace,Consolas,monospace;font-size:1.9rem;font-weight:700;
+  text-align:right;padding:2px 2px 0;word-break:break-all;min-height:40px;
+}
+.conv-result.err{color:var(--warn);font-size:1rem;font-weight:400}
+.all-units{display:grid;gap:4px;border-top:1px dashed var(--line);padding-top:10px}
+.au-row{display:flex;justify-content:space-between;gap:14px;font-size:.92rem}
+.au-row .an{color:var(--muted)}
+.au-row .av{font-family:ui-monospace,Consolas,monospace;font-weight:700;word-break:break-all;text-align:right}
+.swap-btn{height:44px;border-radius:11px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fade-in{animation:fadeIn .45s ease both}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:920px){
+  .workspace{grid-template-columns:1fr}
+  .result{font-size:2rem}
+  .btn{height:50px}
+}
+@media (max-width:420px){
+  .app{padding:14px 10px 32px}
+  .btn{height:46px;font-size:1.02rem}
+  .sci-grid,.main-grid{gap:6px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="4" y="2.5" width="16" height="19" rx="3"/>
+        <rect x="7.5" y="5.5" width="9" height="4" rx="1"/>
+        <circle cx="8.5" cy="13.5" r="0.6" fill="currentColor"/><circle cx="12" cy="13.5" r="0.6" fill="currentColor"/><circle cx="15.5" cy="13.5" r="0.6" fill="currentColor"/>
+        <circle cx="8.5" cy="17.5" r="0.6" fill="currentColor"/><circle cx="12" cy="17.5" r="0.6" fill="currentColor"/><circle cx="15.5" cy="17.5" r="0.6" fill="currentColor"/>
+      </svg>
+      Калькулятор <span class="pro">PRO</span>
+    </div>
+    <button id="themeBtn" class="icon-btn" title="Переключить тему" aria-label="Переключить тему">
+      <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.2 5.2l1.7 1.7M17.1 17.1l1.7 1.7M18.8 5.2l-1.7 1.7M6.9 17.1l-1.7 1.7"/></svg>
+    </button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-mode="basic">Обычный</button>
+    <button class="tab" data-mode="sci">Инженерный</button>
+    <button class="tab" data-mode="prog">Программист</button>
+    <button class="tab" data-mode="conv">Конвертер</button>
+  </nav>
+
+  <div class="workspace">
+    <div class="calc-col">
+
+      <!-- Обычный / Инженерный -->
+      <section class="panel" id="panelCalc" aria-label="Калькулятор">
+        <div class="statusline">
+          <span class="chip clickable" id="angleChip" role="button" tabindex="0">DEG</span>
+          <span class="chip" id="memChip" hidden>M</span>
+          <span class="chip" id="secondChip" hidden>2nd</span>
+        </div>
+        <div class="display">
+          <input id="expr" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="0" aria-label="Выражение">
+          <div class="result" id="result" aria-live="polite"></div>
+        </div>
+        <div class="pad">
+          <div class="sci-grid hidden-grid" id="sciPad"></div>
+          <div class="main-grid" id="mainPad"></div>
+        </div>
+      </section>
+
+      <!-- Программист -->
+      <section class="panel" id="panelProg" aria-label="Программист" style="display:none">
+        <div class="statusline">
+          <span class="chip" id="progBaseChip">DEC</span>
+        </div>
+        <div class="display">
+          <input id="progExpr" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="0" aria-label="Выражение программиста">
+          <div class="result" id="progResult" aria-live="polite"></div>
+        </div>
+        <div class="bases" id="basesBox">
+          <div class="base-row" data-base="16"><span class="bl">HEX</span><span class="bv" id="bvHex">0</span></div>
+          <div class="base-row active" data-base="10"><span class="bl">DEC</span><span class="bv" id="bvDec">0</span></div>
+          <div class="base-row" data-base="8"><span class="bl">OCT</span><span class="bv" id="bvOct">0</span></div>
+          <div class="base-row" data-base="2"><span class="bl">BIN</span><span class="bv" id="bvBin">0</span></div>
+        </div>
+        <div class="prog-note">Поддерживаются &amp;, |, ^ (XOR), ~, &lt;&lt;, &gt;&gt;. Дроби и функции недоступны: всё считается в целых числах.</div>
+        <div class="pad">
+          <div class="sci-grid" id="progHexPad" style="grid-template-columns:repeat(6,1fr)"></div>
+          <div class="sci-grid" id="progOpsPad" style="grid-template-columns:repeat(4,1fr)"></div>
+          <div class="main-grid" id="progNumPad"></div>
+        </div>
+      </section>
+
+      <!-- Конвертер -->
+      <section class="panel" id="panelConv" aria-label="Конвертер величин" style="display:none">
+        <div class="conv-body">
+          <div class="cat-chips" id="catChips"></div>
+          <div class="conv-row">
+            <div class="field">
+              <label for="convVal">Значение</label>
+              <input id="convVal" type="text" value="1" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="convFrom">Из</label>
+              <select id="convFrom"></select>
+            </div>
+          </div>
+          <div class="conv-grid">
+            <div class="field">
+              <label for="convTo">В</label>
+              <select id="convTo"></select>
+            </div>
+            <button class="btn swap-btn" id="convSwap" title="Поменять единицы" aria-label="Поменять единицы">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v13M7 4 4 7M7 4l3 3"/><path d="M17 20V7M17 20l-3-3M17 20l3-3"/></svg>
+            </button>
+          </div>
+          <div class="conv-result" id="convResult" aria-live="polite"></div>
+          <div class="all-units" id="allUnits"></div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="side-col">
+      <section class="panel fade-in">
+        <div class="panel-head">История
+          <button class="mini-btn" id="clearHistory">Очистить</button>
+        </div>
+        <ul class="history-list" id="historyList"></ul>
+      </section>
+      <section class="panel fade-in">
+        <div class="panel-head">Память</div>
+        <div class="mem-body">
+          <div class="mem-value" id="memValue">0</div>
+          <div class="mem-btns">
+            <button class="btn" data-m="ms">MS</button>
+            <button class="btn" data-m="mr">MR</button>
+            <button class="btn" data-m="mplus">M+</button>
+            <button class="btn" data-m="mminus">M−</button>
+            <button class="btn warn" data-m="mc">MC</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ============================ ЯДРО ============================ */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+
+class CalcError extends Error {}
+
+let angleMode = 'deg';
+let second = false;
+let mem = 0;
+let ans = 0;
+let lastOk = null;
+let history = [];
+let justEvaluated = false;
+let mode = 'basic';
+let progBase = 10;
+
+const RADIX_NAMES = {16:'HEX', 10:'DEC', 8:'OCT', 2:'BIN'};
+const FUNCS = new Set(['sin','cos','tan','asin','acos','atan','sinh','cosh','tanh',
+  'asinh','acosh','atanh','ln','log','log2','sqrt','cbrt','abs','exp','floor',
+  'ceil','round','trunc','sign','inv','fact']);
+const CONSTS = {pi:Math.PI, e:Math.E, tau:2*Math.PI, phi:(1+Math.sqrt(5))/2};
+
+function hexDigitVal(c, radix){
+  if(c>='0' && c<='9'){ const v=c.charCodeAt(0)-48; return v<radix ? v : null; }
+  if(radix>10){
+    const v=c.toUpperCase().charCodeAt(0)-55;
+    if(v>=10 && v<radix) return v;
+  }
+  return null;
+}
+
+function toJS(s){
+  return s
+    .replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-')
+    .replace(/√\s*\(/g,'sqrt(').replace(/∛\s*\(/g,'cbrt(')
+    .replace(/π/g,'pi').replace(/Ans/gi,'ans');
+}
+
+function tokenize(src, radix){
+  const T=[]; let i=0; const s=src;
+  while(i<s.length){
+    const c=s[i];
+    if(/\s/.test(c)){ i++; continue; }
+    if(radix!=null){
+      if(hexDigitVal(c,radix)!=null){
+        let j=i;
+        while(j<s.length && hexDigitVal(s[j],radix)!=null) j++;
+        T.push({t:'num', v:parseInt(s.slice(i,j),radix)}); i=j; continue;
+      }
+    } else if(/[0-9]/.test(c) || (c==='.' && /[0-9]/.test(s[i+1]||''))){
+      let j=i;
+      while(j<s.length && /[0-9]/.test(s[j])) j++;
+      if(s[j]==='.'){ j++; while(j<s.length && /[0-9]/.test(s[j])) j++; }
+      T.push({t:'num', v:parseFloat(s.slice(i,j))}); i=j; continue;
+    }
+    if(/[a-zA-Z]/.test(c)){
+      let j=i; while(j<s.length && /[a-zA-Z]/.test(s[j])) j++;
+      const name=s.slice(i,j).toLowerCase();
+      T.push({t:'id', v:name, func:FUNCS.has(name)}); i=j; continue;
+    }
+    if(i+1<s.length && ((c==='<'&&s[i+1]==='<')||(c==='>'&&s[i+1]==='>'))){
+      T.push({t:'op', v:c+c}); i+=2; continue;
+    }
+    if('+-*/^%!()&|~'.includes(c)){ T.push({t:'op', v:c}); i++; continue; }
+    throw new CalcError('Непонятный символ «'+c+'»');
+  }
+  return T;
+}
+
+function withImplicit(T){
+  const out=[];
+  const valEnd=t=>{
+    if(!t) return false;
+    if(t.t==='num') return true;
+    if(t.t==='id') return !t.func;
+    if(t.t==='op') return t.v===')'||t.v==='!'||t.v==='%';
+    return false;
+  };
+  const valStart=t=>t && (t.t==='num' || t.t==='id' || (t.t==='op' && t.v==='('));
+  for(let i=0;i<T.length;i++){
+    out.push(T[i]);
+    if(valEnd(T[i]) && valStart(T[i+1])) out.push({t:'op', v:'*'});
+  }
+  return out;
+}
+
+function applyBin(op, a, b, isProg){
+  switch(op){
+    case '+': return a+b;
+    case '-': return a-b;
+    case '*': return a*b;
+    case '/':
+      if(b===0) throw new CalcError('Деление на ноль');
+      return isProg ? Math.trunc(a/b) : a/b;
+    case '%': return a%b;
+    case '&': return a&b;
+    case '|': return a|b;
+    case '^': return a^b;
+    case '<<': return a<<b;
+    case '>>': return a>>b;
+    default: throw new CalcError('Оператор '+op);
+  }
+}
+
+function gammaFn(z){
+  if(z<0.5) return Math.PI/(Math.sin(Math.PI*z)*gammaFn(1-z));
+  z-=1;
+  const C=[0.99999999999980993,676.5203681218851,-1259.1392167224028,
+    771.32342877765313,-176.61502916214059,12.507343278686905,
+    -0.13857109526572012,9.9843695780195716e-6,1.5056327351493116e-7];
+  let x=C[0];
+  for(let i=1;i<9;i++) x+=C[i]/(z+i);
+  const t=z+7.5;
+  return Math.sqrt(2*Math.PI)*Math.pow(t,z+0.5)*Math.exp(-t)*x;
+}
+
+function factorial(x){
+  if(Number.isInteger(x)){
+    if(x<0) throw new CalcError('Факториал целого отрицательного');
+    if(x>170) throw new CalcError('Слишком большой факториал');
+    if(x<=1) return 1;
+    let r=1; for(let i=2;i<=x;i++) r*=i;
+    return r;
+  }
+  if(x<-0.5) throw new CalcError('Факториал определён при x > −1');
+  return gammaFn(x+1);
+}
+
+function applyFunc(name, x){
+  const dr=Math.PI/180;
+  const toR = angleMode==='deg' ? x*dr : x;
+  const toDeg = angleMode==='deg' ? 1/dr : 1;
+  const needPos=(n)=>{ if(!(x>0)) throw new CalcError(n+' определён для x > 0'); };
+  switch(name){
+    case 'sin': return Math.sin(toR);
+    case 'cos': return Math.cos(toR);
+    case 'tan': return Math.tan(toR);
+    case 'asin': if(x<-1||x>1) throw new CalcError('Область arcsin: [−1; 1]'); return Math.asin(x)*toDeg;
+    case 'acos': if(x<-1||x>1) throw new CalcError('Область arccos: [−1; 1]'); return Math.acos(x)*toDeg;
+    case 'atan': return Math.atan(x)*toDeg;
+    case 'sinh': return Math.sinh(x);
+    case 'cosh': return Math.cosh(x);
+    case 'tanh': return Math.tanh(x);
+    case 'asinh': return Math.asinh(x);
+    case 'acosh': if(x<1) throw new CalcError('Область arcosh: x ≥ 1'); return Math.acosh(x);
+    case 'atanh': if(x<=-1||x>=1) throw new CalcError('Область artanh: (−1; 1)'); return Math.atanh(x);
+    case 'ln': needPos('Натуральный логарифм'); return Math.log(x);
+    case 'log': needPos('Логарифм'); return Math.log10(x);
+    case 'log2': needPos('Логарифм'); return Math.log2(x);
+    case 'sqrt': if(x<0) throw new CalcError('√ из отрицательного числа'); return Math.sqrt(x);
+    case 'cbrt': return Math.cbrt(x);
+    case 'abs': return Math.abs(x);
+    case 'exp': return Math.exp(x);
+    case 'floor': return Math.floor(x);
+    case 'ceil': return Math.ceil(x);
+    case 'round': return Math.round(x);
+    case 'trunc': return Math.trunc(x);
+    case 'sign': return Math.sign(x);
+    case 'inv': if(x===0) throw new CalcError('Деление на ноль'); return 1/x;
+    case 'fact': return factorial(x);
+    default: throw new CalcError('Нет функции '+name);
+  }
+}
+
+function constVal(n){
+  if(n in CONSTS) return CONSTS[n];
+  if(n==='ans') return ans;
+  throw new CalcError('Нет константы '+n);
+}
+
+function parseTokens(T, isProg){
+  let p=0;
+  const peek=()=>T[p];
+  function expect(ch){
+    const t=T[p++];
+    if(!t || t.t!=='op' || t.v!==ch) throw new CalcError('Не хватает «'+ch+'»');
+  }
+  const LEVELS = isProg
+    ? [['|'],['^'],['&'],['<<','>>'],['+','-'],['*','/','%']]
+    : [['+','-'],['*','/']];
+
+  function parseBinary(level){
+    if(level>=LEVELS.length) return parseUnary();
+    let left=parseBinary(level+1);
+    for(;;){
+      const t=peek();
+      if(t && t.t==='op' && LEVELS[level].includes(t.v)){
+        p++;
+        const right=parseBinary(level+1);
+        left=applyBin(t.v,left,right,isProg);
+      } else break;
+    }
+    return left;
+  }
+  function parseUnary(){
+    const t=peek();
+    if(t && t.t==='op' && (t.v==='-'||t.v==='+')){ p++; const v=parseUnary(); return t.v==='-' ? -v : v; }
+    if(t && t.t==='op' && t.v==='~'){ p++; return ~parseUnary(); }
+    return parsePower();
+  }
+  function parsePower(){
+    const base=parsePostfix();
+    const t=peek();
+    if(!isProg && t && t.t==='op' && t.v==='^'){
+      p++;
+      const e2=parseUnary();
+      const r=Math.pow(base,e2);
+      if(!isFinite(r)) throw new CalcError('Слишком большое число');
+      return r;
+    }
+    return base;
+  }
+  function parsePostfix(){
+    let v=parsePrimary();
+    for(;;){
+      const t=peek();
+      if(!isProg && t && t.t==='op' && t.v==='!'){ p++; v=factorial(v); continue; }
+      if(!isProg && t && t.t==='op' && t.v==='%'){ p++; v=v/100; continue; }
+      break;
+    }
+    return v;
+  }
+  function parsePrimary(){
+    const t=T[p++];
+    if(!t) throw new CalcError('Выражение не закончено');
+    if(t.t==='num') return t.v;
+    if(t.t==='id'){
+      if(t.func){
+        expect('(');
+        const a=parseBinary(0);
+        expect(')');
+        return applyFunc(t.v,a);
+      }
+      return constVal(t.v);
+    }
+    if(t.t==='op' && t.v==='('){ const v=parseBinary(0); expect(')'); return v; }
+    throw new CalcError('Неожиданный символ');
+  }
+  const v=parseBinary(0);
+  if(p<T.length) throw new CalcError('Лишний символ «'+T[p].v+'»');
+  return v;
+}
+
+function evaluate(str, isProg, radix){
+  if(!str.trim()) throw new CalcError('Пусто');
+  const mapped = isProg ? str : toJS(str);
+  let T=tokenize(mapped, isProg?radix:null);
+  T=withImplicit(T);
+  const v=parseTokens(T, isProg);
+  return isProg ? Math.trunc(v) : v;
+}
+
+function fmt(v){
+  if(typeof v!=='number' || Number.isNaN(v)) return 'Ошибка';
+  if(!isFinite(v)) return v>0 ? '∞' : '−∞';
+  if(v===0) return '0';
+  if(Math.abs(v)>=1e15 || Math.abs(v)<1e-9) return v.toExponential(9).replace('e','e');
+  return String(parseFloat(v.toPrecision(13)));
+}
+function plainNum(v){ return typeof v==='number' ? String(v) : String(v); }
+
+/* ============================ РЕНДЕР КНОПОК ============================ */
+function renderPad(host, list){
+  host.innerHTML='';
+  list.forEach(b=>{
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='btn'+(b.cls?' '+b.cls:'');
+    if(b.a) btn.dataset.a=b.a; else btn.dataset.k=b.k;
+    if(b.d) btn.dataset.d=b.d;
+    btn.innerHTML='<span class="bl">'+b.l+'</span>'+(b.sub?'<span class="bs">'+b.sub+'</span>':'');
+    host.appendChild(btn);
+  });
+}
+
+const sciButtons=[
+  {l:'2nd', a:'second', cls:'fn', alt:{l:'2nd', a:'second'}},
+  {l:'DEG', a:'angle', cls:'fn'},
+  {l:'(', k:'('},
+  {l:')', k:')'},
+  {l:'←', a:'del', cls:'warn'},
+  {l:'sin', k:'sin(', alt:{l:'sin⁻¹', k:'asin('}},
+  {l:'cos', k:'cos(', alt:{l:'cos⁻¹', k:'acos('}},
+  {l:'tan', k:'tan(', alt:{l:'tan⁻¹', k:'atan('}},
+  {l:'ln', k:'ln(', alt:{l:'eˣ', k:'exp('}},
+  {l:'log', k:'log(', alt:{l:'10ˣ', k:'10^('}},
+  {l:'x²', k:'^2', alt:{l:'x³', k:'^3'}},
+  {l:'xʸ', k:'^'},
+  {l:'√', k:'√(', alt:{l:'∛', k:'∛('}},
+  {l:'1/x', k:'inv(', alt:{l:'x!', k:'fact('}},
+  {l:'π', k:'π'},
+  {l:'e', k:'e'},
+  {l:'|x|', k:'abs('},
+  {l:'×10ˣ', k:'×10^'},
+  {l:'Ans', k:'Ans'},
+  {l:'τ', k:'tau'}
+];
+
+const mainButtons=[
+  {l:'AC', a:'clear', cls:'warn'},
+  {l:'←', a:'del', cls:'fn'},
+  {l:'%', k:'%'},
+  {l:'÷', k:'÷', cls:'op'},
+  {l:'7', k:'7', d:'7'},
+  {l:'8', k:'8', d:'8'},
+  {l:'9', k:'9', d:'9'},
+  {l:'×', k:'×', cls:'op'},
+  {l:'4', k:'4', d:'4'},
+  {l:'5', k:'5', d:'5'},
+  {l:'6', k:'6', d:'6'},
+  {l:'−', k:'−', cls:'op'},
+  {l:'1', k:'1', d:'1'},
+  {l:'2', k:'2', d:'2'},
+  {l:'3', k:'3', d:'3'},
+  {l:'+', k:'+', cls:'op'},
+  {l:'±', a:'neg'},
+  {l:'0', k:'0', d:'0'},
+  {l:',', k:'.'},
+  {l:'=', a:'eq', cls:'eq'}
+];
+
+const progHexButtons=[
+  {l:'A', k:'A', d:'A'}, {l:'B', k:'B', d:'B'}, {l:'C', k:'C', d:'C'},
+  {l:'D', k:'D', d:'D'}, {l:'E', k:'E', d:'E'}, {l:'F', k:'F', d:'F'}
+];
+const progOpsButtons=[
+  {l:'&', k:'&', cls:'fn'}, {l:'|', k:'|', cls:'fn'}, {l:'xor', k:'^', cls:'fn'}, {l:'~', k:'~', cls:'fn'},
+  {l:'<<', k:'<<', cls:'fn'}, {l:'>>', k:'>>', cls:'fn'}, {l:'(', k:'(', cls:'fn'}, {l:')', k:')', cls:'fn'}
+];
+const progNumButtons=[
+  {l:'7', k:'7', d:'7'}, {l:'8', k:'8', d:'8'}, {l:'9', k:'9', d:'9'}, {l:'÷', k:'÷', cls:'op'}, {l:'AC', a:'clear', cls:'warn'},
+  {l:'4', k:'4', d:'4'}, {l:'5', k:'5', d:'5'}, {l:'6', k:'6', d:'6'}, {l:'×', k:'×', cls:'op'}, {l:'←', a:'del', cls:'fn'},
+  {l:'1', k:'1', d:'1'}, {l:'2', k:'2', d:'2'}, {l:'3', k:'3', d:'3'}, {l:'−', k:'−', cls:'op'}, {l:'(', k:'(', cls:'fn'},
+  {l:'0', k:'0', d:'0'}, {l:'+−', a:'neg'}, {l:'+', k:'+', cls:'op'}, {l:'=', a:'eq', cls:'eq'}
+];
+
+let sciEls=[];
+function renderAll(){
+  renderPad($('#sciPad'), sciButtons);
+  renderPad($('#mainPad'), mainButtons);
+  renderPad($('#progHexPad'), progHexButtons);
+  renderPad($('#progOpsPad'), progOpsButtons);
+  renderPad($('#progNumPad'), progNumButtons);
+  sciEls=$$('#sciPad .btn');
+}
+function refreshSciLabels(){
+  sciEls.forEach((el,i)=>{
+    const b=sciButtons[i];
+    const use = second && b.alt ? b.alt : b;
+    el.querySelector('.bl').textContent=use.l;
+    if(use.a) el.dataset.a=use.a; else delete el.dataset.a;
+    el.dataset.k=use.k||'';
+    el.classList.toggle('warn', use.a==='del');
+  });
+  $('#secondChip').hidden=!second;
+}
+
+/* ============================ ВВОД ============================ */
+const exprEl=$('#expr'), progEl=$('#progExpr');
+
+function insertToken(txt){
+  const el = (mode==='prog') ? progEl : exprEl;
+  if(justEvaluated){
+    if(/^[0-9.]/.test(txt) || txt==='π' || txt==='e' || txt==='tau' || /^[0-9A-F]/.test(txt)) el.value='';
+    else if(/^[+\-−×÷*/]/.test(txt)) el.value=plainNum(ans);
+    else if(txt.startsWith('^')||txt==='!'||txt==='%') el.value=plainNum(ans);
+    else el.value='Ans';
+    justEvaluated=false;
+  }
+  const s=el.selectionStart, e=el.selectionEnd;
+  const hasSel=s!==e;
+  const val=el.value;
+  let out, caret;
+  if(hasSel && txt.endsWith('(')){
+    const sel=val.slice(s,e);
+    out=val.slice(0,s)+txt+sel+')'+val.slice(e);
+    caret=s+txt.length;
+  } else {
+    out=val.slice(0,s)+txt+val.slice(e);
+    caret=s+txt.length;
+  }
+  el.value=out;
+  el.focus();
+  el.setSelectionRange(caret,caret);
+  update();
+}
+
+function doAction(a){
+  const el=(mode==='prog')?progEl:exprEl;
+  switch(a){
+    case 'clear':
+      el.value=''; justEvaluated=false; el.focus(); update(); break;
+    case 'del':{
+      if(justEvaluated){ el.value=''; justEvaluated=false; update(); el.focus(); break; }
+      const s=el.selectionStart,e=el.selectionEnd;
+      if(s!==e){ el.value=el.value.slice(0,s)+el.value.slice(e); el.setSelectionRange(s,s); }
+      else if(s>0){ el.value=el.value.slice(0,s-1)+el.value.slice(s); el.setSelectionRange(s-1,s-1); }
+      el.focus(); update(); break;
+    }
+    case 'eq': equals(); break;
+    case 'neg': negate(); break;
+    case 'angle':
+      angleMode=angleMode==='deg'?'rad':'deg';
+      $('#angleChip').textContent=angleMode.toUpperCase();
+      document.querySelectorAll('[data-a="angle"]').forEach(b=>b.querySelector('.bl').textContent=angleMode.toUpperCase());
+      update(); break;
+    case 'second':
+      second=!second; refreshSciLabels(); break;
+  }
+}
+
+function negate(){
+  const el=(mode==='prog')?progEl:exprEl;
+  const v=el.value.trim();
+  if(/^-/.test(v)) el.value=v.slice(1);
+  else if(v && !justEvaluated) el.value='-('+v+')';
+  else if(justEvaluated){ el.value='-'+plainNum(ans); justEvaluated=false; }
+  else el.value='-';
+  el.focus(); update();
+}
+
+function setResult(text, err, flash){
+  const r=$('#result'), pr=$('#progResult');
+  const target=(mode==='prog')?pr:r;
+  target.classList.remove('flash','err');
+  if(text===''){ target.textContent=''; return; }
+  if(err){ target.textContent=text||'Ошибка'; target.classList.add('err'); return; }
+  target.textContent=text;
+  if(flash){ target.classList.add('flash'); setTimeout(()=>target.classList.remove('flash'),450); }
+}
+
+function update(){
+  const isP=(mode==='prog');
+  const el=isP?progEl:exprEl;
+  $('#memChip').hidden=(mem===0);
+  $('#memValue').textContent=fmt(mem);
+  try{
+    if(!el.value.trim()){ setResult(''); if(isP) renderBases(null); return; }
+    const v=evaluate(el.value, isP, progBase);
+    lastOk=v; ans=v;
+    setResult(fmt(v), false, false);
+    if(isP) renderBases(v);
+  }catch(e){
+    setResult('');
+    if(isP) renderBases(null);
+  }
+}
+
+function equals(){
+  const isP=(mode==='prog');
+  const el=isP?progEl:exprEl;
+  try{
+    const v=evaluate(el.value, isP, progBase);
+    const r=fmt(v);
+    addHistory(el.value, r, v);
+    ans=v;
+    setResult(r, false, true);
+    justEvaluated=true;
+  }catch(e){
+    setResult(e instanceof CalcError? e.message : 'Ошибка', true);
+  }
+}
+
+/* ============================ ИСТОРИЯ ============================ */
+function addHistory(e, r, v){
+  history.push({e, r, v});
+  if(history.length>60) history.shift();
+  renderHistory();
+}
+function renderHistory(){
+  const ul=$('#historyList');
+  ul.innerHTML='';
+  if(!history.length){
+    const li=document.createElement('li');
+    li.className='empty';
+    li.textContent='Здесь появятся вычисления. Нажмите на запись, чтобы вернуть результат.';
+    ul.appendChild(li);
+    return;
+  }
+  history.slice().reverse().forEach(h=>{
+    const li=document.createElement('li');
+    const e=document.createElement('div'); e.className='he'; e.textContent=h.e+' =';
+    const r=document.createElement('div'); r.className='hr'; r.textContent=h.r;
+    li.append(e,r);
+    li.title='Вставить результат';
+    li.addEventListener('click',()=>{
+      const el=(mode==='prog')?progEl:exprEl;
+      el.value=plainNum(h.v); justEvaluated=true; el.focus(); update();
+    });
+    ul.appendChild(li);
+  });
+}
+$('#clearHistory').addEventListener('click',()=>{ history=[]; renderHistory(); });
+
+/* ============================ ПАМЯТЬ ============================ */
+$$('.mem-btns .btn').forEach(b=>b.addEventListener('click',()=>{
+  const cur=(lastOk!==null)?lastOk:0;
+  switch(b.dataset.m){
+    case 'ms': mem=cur; break;
+    case 'mr': insertToken(plainNum(mem)); break;
+    case 'mplus': mem=mem+cur; break;
+    case 'mminus': mem=mem-cur; break;
+    case 'mc': mem=0; break;
+  }
+  update();
+}));
+
+/* ============================ ПРОГРАММИСТ ============================ */
+function groupBits(bin){
+  return bin.replace(/\B(?=(\d{4})+(?!\d))/g,' ');
+}
+function renderBases(v){
+  const rows={16:$('#bvHex'),10:$('#bvDec'),8:$('#bvOct'),2:$('#bvBin')};
+  if(v===null || v===undefined){
+    Object.values(rows).forEach(el=>el.textContent='—');
+    return;
+  }
+  const u=v>>>0;
+  rows[16].textContent=u.toString(16).toUpperCase();
+  rows[10].textContent=String(v);
+  rows[8].textContent=u.toString(8);
+  rows[2].textContent=groupBits(u.toString(2));
+}
+function refreshProgKeys(){
+  $$('#progNumPad .btn, #progHexPad .btn').forEach(btn=>{
+    const d=btn.dataset.d;
+    if(d) btn.disabled = hexDigitVal(d,progBase)===null;
+  });
+  $('#progBaseChip').textContent=RADIX_NAMES[progBase];
+  $$('#basesBox .base-row').forEach(r=>r.classList.toggle('active', +r.dataset.base===progBase));
+}
+$$('#basesBox .base-row').forEach(r=>r.addEventListener('click',()=>{
+  try{
+    const v=evaluate(progEl.value||'0', true, progBase);
+    progBase=+r.dataset.base;
+    progEl.value=(v<0?'-':'')+Math.abs(v).toString(progBase).toUpperCase();
+  }catch(e){
+    progBase=+r.dataset.base;
+  }
+  refreshProgKeys(); update();
+}));
+
+/* ============================ КОНВЕРТЕР ============================ */
+const CATEGORIES={
+  length:{name:'Длина', units:[['Километр (км)',1000],['Метр (м)',1],['Дециметр (дм)',0.1],['Сантиметр (см)',0.01],['Миллиметр (мм)',0.001],['Миля',1609.344],['Ярд',0.9144],['Фут',0.3048],['Дюйм',0.0254],['Морская миля',1852]]},
+  mass:{name:'Масса', units:[['Тонна (т)',1000],['Центнер (ц)',100],['Килограмм (кг)',1],['Грамм (г)',0.001],['Миллиграмм (мг)',1e-6],['Фунт',0.45359237],['Унция',0.028349523125],['Карат',0.0002],['Стоун',6.35029318]]},
+  temp:{name:'Температура', units:[['Градус Цельсия (°C)'],['Градус Фаренгейта (°F)'],['Кельвин (K)']]},
+  area:{name:'Площадь', units:[['Кв. километр (км²)',1e6],['Гектар (га)',10000],['Сотка (ар)',100],['Кв. метр (м²)',1],['Кв. дециметр (дм²)',0.01],['Кв. сантиметр (см²)',0.0001],['Акр',4046.8564224],['Кв. фут',0.09290304]]},
+  volume:{name:'Объём', units:[['Куб. метр (м³)',1000],['Литр (л)',1],['Миллилитр (мл)',0.001],['Куб. сантиметр (см³)',0.001],['Галлон (США)',3.785411784],['Пинта (США)',0.473176473],['Баррель нефти',158.987294928],['Стакан (250 мл)',0.25]]},
+  speed:{name:'Скорость', units:[['Метры в секунду (м/с)',1],['Км в час (км/ч)',1/3.6],['Мили в час (mph)',0.44704],['Узел',0.5144444444444445],['Футы в секунду',0.3048],['Мах (на уровне моря, ≈)',340.29]]},
+  time:{name:'Время', units:[['Наносекунда (нс)',1e-9],['Микросекунда (мкс)',1e-6],['Миллисекунда (мс)',0.001],['Секунда (с)',1],['Минута (мин)',60],['Час (ч)',3600],['Сутки',86400],['Неделя',604800],['Год (365 дн.)',31536000]]},
+  data:{name:'Данные', units:[['Бит',1/8],['Байт (Б)',1],['Килобайт (КБ)',1024],['Мегабайт (МБ)',1048576],['Гигабайт (ГБ)',1073741824],['Терабайт (ТБ)',1099511627776],['Петабайт (ПБ)',1125899906842624]]},
+  energy:{name:'Энергия', units:[['Джоуль (Дж)',1],['Килоджоуль (кДж)',1000],['Калория (кал)',4.184],['Килокалория (ккал)',4184],['Ватт-час (Вт·ч)',3600],['Киловатт-час (кВт·ч)',3.6e6],['Электронвольт (эВ)',1.602176634e-19]]},
+  pressure:{name:'Давление', units:[['Паскаль (Па)',1],['Гектопаскаль (гПа)',100],['Килопаскаль (кПа)',1000],['Бар',100000],['Атмосфера (атм)',101325],['мм рт. ст.',133.322387415]]}
+};
+let convCat='length';
+
+function tempToC(v, u){
+  if(u===0) return v;
+  if(u===1) return (v-32)*5/9;
+  return v-273.15;
+}
+function tempFromC(c, u){
+  if(u===0) return c;
+  if(u===1) return c*9/5+32;
+  return c+273.15;
+}
+function fillConvUnits(){
+  const cat=CATEGORIES[convCat];
+  const from=$('#convFrom'), to=$('#convTo');
+  const fv=from.selectedIndex>=0?from.selectedIndex:1;
+  from.innerHTML=''; to.innerHTML='';
+  cat.units.forEach((u,i)=>{
+    const n=u[0];
+    from.append(new Option(n,String(i)));
+    to.append(new Option(n,String(i)));
+  });
+  if(cat.name==='Температура'){ from.selectedIndex=0; to.selectedIndex=1; }
+  else { from.selectedIndex=1; to.selectedIndex=0; }
+}
+function convert(){
+  const cat=CATEGORIES[convCat];
+  const raw=$('#convVal').value.trim().replace(',','.');
+  const fi=+$('#convFrom').value, ti=+$('#convTo').value;
+  const res=$('#convResult'), all=$('#allUnits');
+  res.classList.remove('err');
+  all.innerHTML='';
+  if(raw===''){ res.textContent=''; all.innerHTML=''; return; }
+  const num=parseFloat(raw);
+  if(isNaN(num) || !isFinite(num)){ res.textContent='Введите число'; res.classList.add('err'); return; }
+  let base;
+  if(cat.name==='Температура') base=tempToC(num,fi);
+  else base=num*cat.units[fi][1];
+  const show=v=>fmt(v);
+  if(cat.name==='Температура'){
+    const r=tempFromC(base,ti);
+    res.textContent=show(r)+' '+['°C','°F','K'][ti];
+    cat.units.forEach((u,i)=>{
+      if(i===ti) return;
+      const row=document.createElement('div'); row.className='au-row';
+      const an=document.createElement('span'); an.className='an'; an.textContent=u[0];
+      const av=document.createElement('span'); av.className='av'; av.textContent=show(tempFromC(base,i));
+      row.append(an,av); all.appendChild(row);
+    });
+  } else {
+    if(!(fi>=0) || !(ti>=0) || !cat.units[fi] || !cat.units[ti]){ res.textContent='Выберите единицы'; res.classList.add('err'); return; }
+    const r=base/cat.units[ti][1];
+    res.textContent=show(r);
+    cat.units.forEach((u,i)=>{
+      if(i===ti) return;
+      const row=document.createElement('div'); row.className='au-row';
+      const an=document.createElement('span'); an.className='an'; an.textContent=u[0];
+      const av=document.createElement('span'); av.className='av'; av.textContent=show(base/cat.units[i][1]);
+      row.append(an,av); all.appendChild(row);
+    });
+  }
+}
+function renderCats(){
+  const box=$('#catChips');
+  box.innerHTML='';
+  Object.entries(CATEGORIES).forEach(([key,c])=>{
+    const b=document.createElement('button');
+    b.type='button';
+    b.className='cat-chip'+(key===convCat?' active':'');
+    b.textContent=c.name;
+    b.addEventListener('click',()=>{ convCat=key; renderCats(); fillConvUnits(); convert(); });
+    box.appendChild(b);
+  });
+}
+
+$('#convVal').addEventListener('input', convert);
+$('#convFrom').addEventListener('change', convert);
+$('#convTo').addEventListener('change', convert);
+$('#convSwap').addEventListener('click',()=>{
+  const from=$('#convFrom'), to=$('#convTo');
+  const f=from.selectedIndex; from.selectedIndex=to.selectedIndex; to.selectedIndex=f;
+  convert();
+});
+
+/* ============================ РЕЖИМЫ И ТЕМА ============================ */
+function setMode(m){
+  mode=m;
+  $$('.tab').forEach(t=>t.classList.toggle('active', t.dataset.mode===m));
+  $('#panelCalc').style.display=(m==='basic'||m==='sci')?'':'none';
+  $('#sciPad').style.display=(m==='sci')?'':'none';
+  $('#panelProg').style.display=(m==='prog')?'':'none';
+  $('#panelConv').style.display=(m==='conv')?'':'none';
+  update();
+  if(m==='conv') convert();
+}
+$$('.tab').forEach(t=>t.addEventListener('click',()=>setMode(t.dataset.mode)));
+
+$('#angleChip').addEventListener('click',()=>doAction('angle'));
+$('#angleChip').addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' ') doAction('angle'); });
+
+const THEME_ICON_SUN='<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.2 5.2l1.7 1.7M17.1 17.1l1.7 1.7M18.8 5.2l-1.7 1.7M6.9 17.1l-1.7 1.7"/>';
+const THEME_ICON_MOON='<path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/>';
+let theme='dark';
+try{ theme=localStorage.getItem('calc-theme')||'dark'; }catch(e){}
+function applyTheme(){
+  document.documentElement.dataset.theme=theme;
+  $('#themeIcon').innerHTML=(theme==='dark')?THEME_ICON_SUN:THEME_ICON_MOON;
+}
+$('#themeBtn').addEventListener('click',()=>{
+  theme=(theme==='dark')?'light':'dark';
+  try{ localStorage.setItem('calc-theme',theme); }catch(e){}
+  applyTheme();
+});
+
+/* ============================ КЛАВИАТУРА ============================ */
+[exprEl,progEl].forEach(el=>el.addEventListener('keydown',e=>{
+  if(e.key==='Enter'||e.key==='='){ e.preventDefault(); equals(); }
+  else if(e.key==='Escape'){ e.preventDefault(); doAction('clear'); }
+}));
+exprEl.addEventListener('input',()=>{ justEvaluated=false; update(); });
+progEl.addEventListener('input',()=>{ justEvaluated=false; update(); });
+
+/* кнопки: делегирование */
+function bindPad(host){
+  host.addEventListener('click',e=>{
+    const btn=e.target.closest('.btn');
+    if(!btn||btn.disabled) return;
+    if(btn.dataset.k) insertToken(btn.dataset.k);
+    else if(btn.dataset.a) doAction(btn.dataset.a);
+  });
+}
+['#sciPad','#mainPad','#progHexPad','#progOpsPad','#progNumPad'].forEach(s=>bindPad($(s)));
+
+/* ============================ СТАРТ ============================ */
+renderAll();
+refreshSciLabels();
+renderCats();
+fillConvUnits();
+renderHistory();
+refreshProgKeys();
+applyTheme();
+setMode('basic');
+update();
+</script>
+</body>
+</html>
