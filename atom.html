@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>3D-схема атома с кварками</title>
+<style>
+  :root{
+    --bg:#06070d;
+    --panel:rgba(10,15,28,.74);
+    --border:rgba(110,160,255,.20);
+    --text:#dbe6ff;
+    --muted:#8ea3c8;
+    --u:#ff4d6d;
+    --d:#4da6ff;
+    --e:#ffd84d;
+  }
+
+  *{box-sizing:border-box;}
+
+  html,body{
+    height:100%;
+    margin:0;
+    overflow:hidden;
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  #scene-container{
+    position:fixed;
+    inset:0;
+  }
+  canvas{display:block;}
+
+  /* ---------- 3D-подписи (CSS2D) ---------- */
+  .label{
+    font-size:12px;
+    line-height:1.15;
+    letter-spacing:.02em;
+    padding:2px 7px;
+    border-radius:7px;
+    background:rgba(8,12,22,.62);
+    border:1px solid rgba(120,170,255,.22);
+    color:#dbe6ff;
+    white-space:nowrap;
+    text-shadow:0 1px 3px rgba(0,0,0,.9);
+    pointer-events:none;
+    user-select:none;
+  }
+  .label.quark{
+    font-size:11px;
+    font-weight:800;
+    padding:1px 6px;
+    background:rgba(8,12,22,.40);
+    border-color:transparent;
+    letter-spacing:0;
+  }
+  .label.quark.u{ color:#ff9db0; }
+  .label.quark.d{ color:#a7d2ff; }
+  .label.nucleon{
+    font-size:12px;
+    font-weight:700;
+    border-color:rgba(140,190,255,.35);
+  }
+  .label.nucleon.proton{ color:#ffc0cb; }
+  .label.nucleon.neutron{ color:#bcd8ff; }
+  .label.electron{
+    font-size:12px;
+    font-weight:700;
+    color:#ffe89a;
+    background:rgba(8,12,22,.40);
+    border-color:transparent;
+  }
+
+  /* ---------- Панели интерфейса ---------- */
+  .panel{
+    position:fixed;
+    z-index:10;
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:14px;
+    backdrop-filter:blur(12px);
+    -webkit-backdrop-filter:blur(12px);
+    box-shadow:0 12px 44px rgba(0,0,0,.5);
+    padding:14px 16px;
+    max-width:min(350px,48vw);
+    max-height:calc(100vh - 32px);
+    overflow:auto;
+    font-size:13px;
+    line-height:1.45;
+  }
+  .panel::-webkit-scrollbar{width:6px;}
+  .panel::-webkit-scrollbar-thumb{background:rgba(120,170,255,.25);border-radius:3px;}
+
+  #panel-info{ top:16px; left:16px; }
+  #panel-legend{ bottom:16px; left:16px; }
+
+  .panel h1{
+    font-size:15px;
+    margin:0 0 6px;
+    font-weight:700;
+    letter-spacing:.01em;
+    display:flex;
+    align-items:center;
+    gap:8px;
+  }
+  .badge{
+    font-size:10px;
+    font-weight:800;
+    letter-spacing:.08em;
+    padding:2px 6px;
+    border-radius:5px;
+    background:linear-gradient(135deg,#2b5cff,#8a4dff);
+    color:#fff;
+    text-transform:uppercase;
+  }
+  .panel h2{
+    font-size:12px;
+    margin:0 0 10px;
+    font-weight:700;
+    color:var(--muted);
+    text-transform:uppercase;
+    letter-spacing:.10em;
+  }
+  .sub{
+    margin:0 0 12px;
+    color:var(--muted);
+    font-size:12.5px;
+  }
+
+  /* ---------- Подсказки по управлению ---------- */
+  .hint{
+    display:grid;
+    gap:5px;
+    margin-bottom:13px;
+    padding:9px 11px;
+    border-radius:10px;
+    background:rgba(80,130,255,.07);
+    border:1px solid rgba(110,160,255,.14);
+    font-size:12px;
+  }
+  .hint-row{
+    display:flex;
+    align-items:center;
+    gap:9px;
+    color:var(--muted);
+  }
+  .key{
+    flex:0 0 auto;
+    min-width:96px;
+    font-size:10.5px;
+    font-weight:700;
+    letter-spacing:.03em;
+    padding:2px 7px;
+    border-radius:5px;
+    background:rgba(110,160,255,.16);
+    border:1px solid rgba(110,160,255,.24);
+    color:#bcd4ff;
+    text-align:center;
+  }
+
+  /* ---------- Контролы ---------- */
+  .controls{
+    display:grid;
+    gap:8px;
+  }
+  .switch{
+    display:flex;
+    align-items:center;
+    gap:9px;
+    cursor:pointer;
+    font-size:12.5px;
+    user-select:none;
+  }
+  .switch input{
+    accent-color:#5b8cff;
+    width:15px;
+    height:15px;
+    cursor:pointer;
+    margin:0;
+  }
+  .range{
+    display:flex;
+    align-items:center;
+    gap:9px;
+    font-size:12.5px;
+  }
+  .range span{ flex:0 0 auto; }
+  .range input{
+    flex:1 1 auto;
+    accent-color:#5b8cff;
+    height:4px;
+    cursor:pointer;
+  }
+  #reset{
+    margin-top:2px;
+    padding:8px 12px;
+    border-radius:9px;
+    border:1px solid rgba(110,160,255,.30);
+    background:rgba(80,130,255,.14);
+    color:#cfe0ff;
+    font-size:12.5px;
+    font-weight:600;
+    cursor:pointer;
+    transition:background .18s, border-color .18s, transform .1s;
+  }
+  #reset:hover{
+    background:rgba(80,130,255,.26);
+    border-color:rgba(110,160,255,.5);
+  }
+  #reset:active{ transform:scale(.97); }
+
+  /* ---------- Легенда ---------- */
+  .legend{
+    list-style:none;
+    margin:0;
+    padding:0;
+    display:grid;
+    gap:9px;
+    font-size:12.5px;
+  }
+  .legend li{
+    display:grid;
+    grid-template-columns:14px 1fr;
+    gap:9px;
+    align-items:start;
+    color:var(--text);
+  }
+  .legend li > div{ line-height:1.35; }
+  .legend b{ font-weight:700; }
+  .legend .sub2{
+    display:block;
+    color:var(--muted);
+    font-size:11.5px;
+    margin-top:1px;
+  }
+  .dot{
+    width:13px;
+    height:13px;
+    border-radius:50%;
+    margin-top:3px;
+    display:block;
+    box-shadow:0 0 10px currentColor;
+  }
+  .dot.proton{ background:#ff5a72; color:#ff5a72; }
+  .dot.neutron{ background:#4d9bff; color:#4d9bff; }
+  .dot.u{ background:#ff4d6d; color:#ff4d6d; }
+  .dot.d{ background:#4da6ff; color:#4da6ff; }
+  .dot.e{ background:#ffd84d; color:#ffd84d; }
+
+  .note{
+    margin:11px 0 0;
+    padding-top:10px;
+    border-top:1px solid rgba(110,160,255,.14);
+    font-size:11.5px;
+    color:var(--muted);
+    line-height:1.4;
+  }
+
+  /* ---------- Мобильная адаптация ---------- */
+  @media (max-width:760px){
+    .panel{
+      max-width:none;
+      font-size:12px;
+      padding:11px 13px;
+      border-radius:12px;
+    }
+    #panel-info{
+      top:10px; left:10px; right:10px;
+      max-height:38vh;
+    }
+    #panel-legend{
+      left:10px; right:10px; bottom:10px;
+      max-height:30vh;
+    }
+    .panel h1{ font-size:13.5px; }
+    .hint{ display:none; }
+    .key{ min-width:78px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="scene-container"></div>
+
+<!-- ================= Панель информации и управления ================= -->
+<div class="panel" id="panel-info">
+  <h1>Атом с кварками <span class="badge">3D</span></h1>
+  <p class="sub">
+    Схематичная модель дейтрона: ядро из <b>1 протона</b> и <b>1 нейтрона</b>,
+    внутри каждого — по <b>3 кварка</b>. Снаружи — один электрон.
+  </p>
+
+  <div class="hint">
+    <div class="hint-row"><span class="key">ЛКМ / палец</span> вращать модель</div>
+    <div class="hint-row"><span class="key">Колесо / 2 пальца</span> приблизить</div>
+    <div class="hint-row"><span class="key">ПКМ</span> сдвинуть сцену</div>
+  </div>
+
+  <div class="controls">
+    <label class="switch">
+      <input type="checkbox" id="cb-rotate" checked>
+      <span>Автовращение</span>
+    </label>
+
+    <label class="switch">
+      <input type="checkbox" id="cb-labels" checked>
+      <span>Показывать подписи</span>
+    </label>
+
+    <label class="switch">
+      <input type="checkbox" id="cb-orbit" checked>
+      <span>Орбита электрона</span>
+    </label>
+
+    <label class="range">
+      <span>Скорость</span>
+      <input type="range" id="speed" min="0" max="3" step="0.1" value="0.9">
+    </label>
+
+    <button id="reset">Сбросить вид</button>
+  </div>
+</div>
+
+<!-- ================= Легенда ================= -->
+<div class="panel" id="panel-legend">
+  <h2>Что изображено</h2>
+
+  <ul class="legend">
+    <li>
+      <i class="dot proton"></i>
+      <div><b>Протон p⁺</b> — заряд +1
+        <span class="sub2">состав: u + u + d</span>
+      </div>
+    </li>
+    <li>
+      <i class="dot neutron"></i>
+      <div><b>Нейтрон n⁰</b> — заряд 0
+        <span class="sub2">состав: u + d + d</span>
+      </div>
+    </li>
+    <li>
+      <i class="dot u"></i>
+      <div><b>u — верхний кварк</b> — заряд +2/3</div>
+    </li>
+    <li>
+      <i class="dot d"></i>
+      <div><b>d — нижний кварк</b> — заряд −1/3</div>
+    </li>
+    <li>
+      <i class="dot e"></i>
+      <div><b>Электрон e⁻</b> — заряд −1</div>
+    </li>
+  </ul>
+
+  <p class="note">
+    Кварки в свободном виде не встречаются: они всегда связаны внутри адронов
+    (протонов, нейтронов и др.). Размеры и расстояния на схеме условны.
+  </p>
+</div>
+
+<!-- ================= Three.js ================= -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+/* ============================================================
+   1. БАЗОВАЯ СЦЕНА
+   ============================================================ */
+const container = document.getElementById('scene-container');
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x06070d);
+scene.fog = new THREE.FogExp2(0x06070d, 0.010);
+
+const camera = new THREE.PerspectiveCamera(
+  45,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  500
+);
+camera.position.set(7.5, 5.5, 13);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+container.appendChild(renderer.domElement);
+
+/* Слой для HTML-подписей поверх 3D */
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(window.innerWidth, window.innerHeight);
+labelRenderer.domElement.style.position = 'absolute';
+labelRenderer.domElement.style.top = '0';
+labelRenderer.domElement.style.left = '0';
+labelRenderer.domElement.style.pointerEvents = 'none';
+container.appendChild(labelRenderer.domElement);
+
+/* ============================================================
+   2. УПРАВЛЕНИЕ (вращение / зум / сдвиг)
+   ============================================================ */
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+controls.rotateSpeed = 0.9;
+controls.zoomSpeed = 0.9;
+controls.panSpeed = 0.7;
+controls.minDistance = 2.5;
+controls.maxDistance = 45;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.9;
+controls.target.set(0, 0, 0);
+
+/* ============================================================
+   3. СВЕТ
+   ============================================================ */
+scene.add(new THREE.HemisphereLight(0x88aaff, 0x0a0a12, 0.85));
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+keyLight.position.set(6, 10, 8);
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight(0x4d7dff, 1.5);
+rimLight.position.set(-8, -5, -7);
+scene.add(rimLight);
+
+const coreLight = new THREE.PointLight(0xffb066, 7, 22, 2);
+coreLight.position.set(0, 0, 0);
+scene.add(coreLight);
+
+/* ============================================================
+   4. ЗВЁЗДНЫЙ ФОН
+   ============================================================ */
+(function createStars() {
+  const COUNT = 900;
+  const positions = new Float32Array(COUNT * 3);
+
+  for (let i = 0; i < COUNT; i++) {
+    const r = 55 + Math.random() * 90;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+
+    positions[i * 3 + 0] = r * Math.sin(phi) * Math.cos(theta);
+    positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+    positions[i * 3 + 2] = r * Math.cos(phi);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+  const mat = new THREE.PointsMaterial({
+    color: 0x8fb4ff,
+    size: 0.55,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.65,
+    depthWrite: false
+  });
+
+  scene.add(new THREE.Points(geo, mat));
+})();
+
+/* ============================================================
+   5. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+   ============================================================ */
+function makeLabel(text, className) {
+  const el = document.createElement('div');
+  el.className = 'label ' + (className || '');
+  el.textContent = text;
+  return new CSS2DObject(el);
+}
+
+const QUARK = {
+  u: { color: 0xff4d6d, glow: 0xff8fa3, charge: '+2/3' },
+  d: { color: 0x4da6ff, glow: 0x8fc4ff, charge: '−1/3' }
+};
+
+/* ============================================================
+   6. АТОМ
+   ============================================================ */
+const atom = new THREE.Group();
+scene.add(atom);
+
+const quarks = [];      // все кварки — для анимации «дрожания»
+const electrons = [];   // электроны — для анимации по орбите
+
+/* ---------- Нуклон (протон или нейтрон) ---------- */
+function createNucleon({ kind, position, rotation }) {
+  const isProton = kind === 'proton';
+  const RADIUS = 0.95;
+
+  const group = new THREE.Group();
+  group.position.copy(position);
+  group.rotation.copy(rotation);
+
+  const tint = isProton ? 0xff5a72 : 0x4d9bff;
+
+  /* Полупрозрачная оболочка нуклона */
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(RADIUS, 40, 28),
+    new THREE.MeshPhysicalMaterial({
+      color: tint,
+      transparent: true,
+      opacity: 0.14,
+      roughness: 0.30,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.15,
+      depthWrite: false,
+      side: THREE.FrontSide
+    })
+  );
+  group.add(shell);
+
+  /* Каркас — чтобы форма читалась */
+  const wire = new THREE.Mesh(
+    new THREE.SphereGeometry(RADIUS * 1.003, 20, 14),
+    new THREE.MeshBasicMaterial({
+      color: tint,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false
+    })
+  );
+  group.add(wire);
+
+  /* Три кварка внутри */
+  const quarkList = isProton ? ['u', 'u', 'd'] : ['u', 'd', 'd'];
+  const orbitR = RADIUS * 0.52;
+
+  quarkList.forEach((q, i) => {
+    const angle = (i / 3) * Math.PI * 2 + (isProton ? 0 : Math.PI / 3);
+    const basePos = new THREE.Vector3(
+      Math.cos(angle) * orbitR,
+      (i === 1 ? 0.24 : -0.13) * RADIUS,
+      Math.sin(angle) * orbitR
+    );
+
+    const info = QUARK[q];
+
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.26, 24, 18),
+      new THREE.MeshStandardMaterial({
+        color: info.color,
+        emissive: info.color,
+        emissiveIntensity: 0.85,
+        roughness: 0.38,
+        metalness: 0.10
+      })
+    );
+    mesh.position.copy(basePos);
+    mesh.userData.base = basePos.clone();
+    mesh.userData.phase = Math.random() * Math.PI * 2;
+    group.add(mesh);
+    quarks.push(mesh);
+
+    /* Подпись кварка */
+    const qLabel = makeLabel(q, 'quark ' + q);
+    qLabel.position.set(0, 0.36, 0);
+    mesh.add(qLabel);
+  });
+
+  /* Подпись нуклона */
+  const nLabel = makeLabel(
+    isProton ? 'протон p⁺' : 'нейтрон n⁰',
+    'nucleon ' + kind
+  );
+  nLabel.position.set(0, RADIUS + 0.38, 0);
+  group.add(nLabel);
+
+  return group;
+}
+
+/* ---------- Создаём ядро: протон + нейтрон ---------- */
+const proton = createNucleon({
+  kind: 'proton',
+  position: new THREE.Vector3(-0.95, 0.28, 0.10),
+  rotation: new THREE.Euler(0.40, 0.60, 0.30)
+});
+atom.add(proton);
+
+const neutron = createNucleon({
+  kind: 'neutron',
+  position: new THREE.Vector3(0.95, -0.28, -0.10),
+  rotation: new THREE.Euler(-0.30, 1.10, -0.40)
+});
+atom.add(neutron);
+
+/* ============================================================
+   7. ЭЛЕКТРОННАЯ ОРБИТА
+   ============================================================ */
+const ORBIT_RADIUS = 5.2;
+
+const orbitGroup = new THREE.Group();
+orbitGroup.rotation.set(
+  THREE.MathUtils.degToRad(74),
+  0,
+  THREE.MathUtils.degToRad(-20)
+);
+atom.add(orbitGroup);
+
+/* Кольцо орбиты */
+const ring = new THREE.Mesh(
+  new THREE.TorusGeometry(ORBIT_RADIUS, 0.018, 8, 220),
+  new THREE.MeshBasicMaterial({
+    color: 0x3d6ea8,
+    transparent: true,
+    opacity: 0.55
+  })
+);
+ring.rotation.x = Math.PI / 2;
+orbitGroup.add(ring);
+
+/* Электрон */
+const electron = new THREE.Mesh(
+  new THREE.SphereGeometry(0.20, 24, 16),
+  new THREE.MeshStandardMaterial({
+    color: 0xffd84d,
+    emissive: 0xffb300,
+    emissiveIntensity: 2.2,
+    roughness: 0.30,
+    metalness: 0.0
+  })
+);
+orbitGroup.add(electron);
+
+const electronLabel = makeLabel('e⁻', 'electron');
+electronLabel.position.set(0, 0.42, 0);
+electron.add(electronLabel);
+
+electrons.push({ mesh: electron, radius: ORBIT_RADIUS, speed: 0.55, phase: 0 });
+
+/* ============================================================
+   8. АНИМАЦИЯ
+   ============================================================ */
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const t = clock.getElapsedTime();
+
+  /* Кварки слегка «дрожат» внутри нуклонов */
+  for (const q of quarks) {
+    const b = q.userData.base;
+    const p = q.userData.phase;
+    q.position.set(
+      b.x + Math.sin(t * 2.0 + p) * 0.045,
+      b.y + Math.sin(t * 1.6 + p * 1.7) * 0.055,
+      b.z + Math.cos(t * 1.8 + p * 0.9) * 0.045
+    );
+  }
+
+  /* Электрон движется по орбите */
+  for (const e of electrons) {
+    const a = e.phase + t * e.speed;
+    e.mesh.position.set(
+      Math.cos(a) * e.radius,
+      0,
+      Math.sin(a) * e.radius
+    );
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+
+animate();
+
+/* ============================================================
+   9. ИНТЕРФЕЙС
+   ============================================================ */
+const cbRotate = document.getElementById('cb-rotate');
+const cbLabels = document.getElementById('cb-labels');
+const cbOrbit  = document.getElementById('cb-orbit');
+const speedEl  = document.getElementById('speed');
+const resetBtn = document.getElementById('reset');
+
+cbRotate.addEventListener('change', (e) => {
+  controls.autoRotate = e.target.checked;
+});
+
+cbLabels.addEventListener('change', (e) => {
+  labelRenderer.domElement.style.display = e.target.checked ? '' : 'none';
+});
+
+cbOrbit.addEventListener('change', (e) => {
+  orbitGroup.visible = e.target.checked;
+});
+
+speedEl.addEventListener('input', (e) => {
+  controls.autoRotateSpeed = parseFloat(e.target.value);
+});
+
+resetBtn.addEventListener('click', () => {
+  camera.position.set(7.5, 5.5, 13);
+  controls.target.set(0, 0, 0);
+  controls.update();
+});
+
+/* ============================================================
+   10. РЕСАЙЗ
+   ============================================================ */
+window.addEventListener('resize', () => {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+
+  renderer.setSize(w, h);
+  labelRenderer.setSize(w, h);
+});
+</script>
+</body>
+</html>
